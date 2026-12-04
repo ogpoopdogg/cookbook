@@ -140,7 +140,7 @@ function viewHome() {
         (all.length ? "<div class='chips'><button class='chip" + (filter === "all" ? " on" : "") + "' data-filter='all'>All (" + all.length + ")</button>" +
             "<button class='chip" + (filter === "fav" ? " on" : "") + "' data-filter='fav'>♥ Favorites</button></div>" : "") +
         "<div id='list'></div>" +
-        "<div class='foot'><button class='link-btn' data-go='#/settings'>" + (C.cloud ? "Text size and sign out" : "Text size") + "</button></div>" +
+        "<div class='foot'><button class='link-btn' data-go='#/settings'>" + (C.cloud && !C.onePerson ? "Text size and sign out" : "Text size") + "</button></div>" +
         "</div></main><div id='installSlot'></div>";
     renderList();
     renderInstall();
@@ -576,7 +576,7 @@ function viewSettings() {
         "<section class='section'><h2>Text size</h2><div class='row'>" +
         sizes.map(([v, l]) => "<button class='btn" + (Math.abs((prefs.scale || 1) - v) < .01 ? " solid" : "") + "' data-scale='" + v + "'>" + l + "</button>").join("") +
         "</div></section>" +
-        (C.cloud && user ? "<section class='section'><h2>Signed in</h2><p class='meta'>" + esc(user.email || "") + "</p><button class='btn' data-act='signout'>Sign out</button></section>" : "") +
+        (C.cloud && user && !C.onePerson ? "<section class='section'><h2>Signed in</h2><p class='meta'>" + esc(user.email || "") + "</p><button class='btn' data-act='signout'>Sign out</button></section>" : "") +
         "<p class='source'>" + esc(C.name) + " · " + store.all().length + " recipes</p></main>";
 }
 
