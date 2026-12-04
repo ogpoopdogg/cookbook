@@ -963,8 +963,13 @@ function startWith(s) {
 function viewSignIn(msg) {
     $app.innerHTML = header(FUN ? "Sign in once, and every recipe saves itself" : "Sign in with your E&C account") + "<main class='wrap'>" +
         "<form id='signin' class='section' autocomplete='on'>" +
-        "<label class='f' for='sEmail'>Email</label><input class='in' id='sEmail' name='username' autocomplete='username' inputmode='email' autocapitalize='none' placeholder='" + (FUN ? "mel@ec.com" : "name@ec.com") + "' required>" +
-        "<label class='f' for='sPass'>Password</label><input class='in' id='sPass' name='password' type='password' autocomplete='current-password' required>" +
+        (C.signInAs
+            // This version is only for one person, so only her password is asked for. The hidden
+            // username lets the phone remember the password for this account.
+            ? "<input type='hidden' id='sEmail' name='username' autocomplete='username' value='" + esc(C.signInAs) + "'>" +
+              "<p class='signin-who'>" + (C.avatar ? "<img src='" + esc(C.avatar) + "' alt=''>" : "") + "<span>Hi " + esc(C.person || "") + "!<small>Type your password to start</small></span></p>"
+            : "<label class='f' for='sEmail'>Email</label><input class='in' id='sEmail' name='username' autocomplete='username' inputmode='email' autocapitalize='none' placeholder='name@ec.com' required>") +
+        "<label class='f' for='sPass'>Password</label><input class='in' id='sPass' name='password' type='password' autocomplete='current-password' required" + (C.signInAs ? " autofocus" : "") + ">" +
         "<p class='meta' id='sMsg' role='alert' style='margin-top:12px'>" + esc(msg || (FUN ? "You'll stay signed in on this phone." : "Use the same sign-in as Timeclock and the other E&C apps.")) + "</p>" +
         "<button class='btn solid wide' id='sBtn' style='min-height:60px;font-size:1.2rem'>" + (FUN ? "Let's cook! 👩‍🍳" : "Sign in") + "</button></form></main>";
     document.getElementById("signin").addEventListener("submit", async e => {
@@ -974,7 +979,9 @@ function viewSignIn(msg) {
         try {
             await cloud.signInWith(document.getElementById("sEmail").value, document.getElementById("sPass").value);
         } catch (err) {
-            m.textContent = cloud.SIGNIN_ERRORS[err && err.code] || "Couldn't sign in. Try again.";
+            const code = err && err.code;
+            m.textContent = C.signInAs && /invalid-credential|wrong-password/.test(code || "") ? "That password isn't right. Try again."
+                : cloud.SIGNIN_ERRORS[code] || "Couldn't sign in. Try again.";
             btn.disabled = false;
         }
     });

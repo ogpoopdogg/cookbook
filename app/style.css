@@ -253,3 +253,6 @@ body:has(.install-bar) .toast { bottom: calc(96px + env(safe-area-inset-bottom))
 .chips.subs .chip { background: transparent; }
 .chips.subs .chip.on { background: var(--accent); }
 .big-chip { font-size: 1.05rem; padding: 10px 16px; }
+.signin-who { display: flex; align-items: center; gap: 14px; margin: 4px 0 18px; font-size: 1.5rem; font-weight: 700; }
+.signin-who img { width: 72px; height: 72px; object-fit: contain; }
+.signin-who small { display: block; font-size: 1rem; font-weight: 500; color: var(--muted, #6b5b4b); }
