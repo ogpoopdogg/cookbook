@@ -29,10 +29,6 @@ loading `app/app.js`. `fun: true` turns on Mel's avatar, confetti, emoji and the
   The ingredient checklist comes first. The screen stays on (Screen Wake Lock API).
   - **Timers:** a step that mentions a time ("bake 25 minutes") gets a **Start 25 min timer** button.
     It rings and vibrates when it's done.
-  - **Read aloud:** the speaker button reads the step out loud.
-  - **Voice:** tap the microphone and say "next", "back", "repeat", "ingredients", "set timer 10 minutes" or
-    "stop timer". Speech recognition is Chrome's (on Android it uses Google's speech service). Phones stop listening
-    every so often, so the app restarts it, and some Android phones make a short beep when it does.
 - **Favorites** (♥), **text size** (Normal / Big / Bigger) and **share** a recipe as text.
 
 ## Getting recipes from other websites (the tradeoff)

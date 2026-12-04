@@ -1,7 +1,7 @@
 // Cookbook / Melissa's Recipes. One app, two looks: the page sets window.COOKBOOK before loading this.
 //   fun:   true for Melissa's Recipes (avatar, confetti, emoji); false for the plain Cookbook
 //   cloud: true to sign in with an E&C account and save recipes to Firebase (plain Cookbook)
-import { recipeFromText, recipeFromMeal, findUrl, findDurations, voiceCommand } from "./parse.js";
+import { recipeFromText, recipeFromMeal, findUrl, findDurations } from "./parse.js";
 import { LocalStore, newId, normalize } from "./store.js";
 import { fetchRecipe } from "./fetcher.js";
 import { mealdb, searchAll, cached, wikiRecipe, spoonRecipe, extRecipe, EXT_CREDITS, LIBRARY, hasSpoonacular } from "./sources.js";
@@ -35,8 +35,6 @@ const SVG = {
     left: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>',
     right: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg>',
     close: '<svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
-    mic: '<svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg>',
-    speak: '<svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16.5 8.5a5 5 0 010 7M19 6a8.5 8.5 0 010 12"/></svg>',
     pot: '<svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 10h16v6a4 4 0 01-4 4H8a4 4 0 01-4-4v-6zM2 10h20M9 6c0-1 1-1 1-2M14 6c0-1 1-1 1-2"/></svg>'
 };
 const I = {
@@ -588,7 +586,7 @@ function shareRecipe(r) {
 }
 
 // ================= cooking mode =================
-let cook = null;           // { r, idx, got:Set, wake, rec, listening, handled }
+let cook = null;           // { r, idx, got:Set, wake }
 let timer = null;          // { end, label, int }
 let alarmLoop = null;
 
@@ -597,17 +595,13 @@ function viewCook(id) {
     if (!r) return go("#/");
     unlockAudio();
     const pages = r.steps.length;
-    cook = { r, idx: r.ingredients.length ? -1 : 0, got: new Set(), wake: null, rec: null, listening: false, handled: {} };
+    cook = { r, idx: r.ingredients.length ? -1 : 0, got: new Set(), wake: null };
     if (!pages && r.ingredients.length) cook.idx = -1;
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     $app.innerHTML = "<div class='cook' id='cook'>" +
         "<div class='cook-top'><button class='icon-btn' data-act='closeCook' aria-label='Close cooking mode'>" + SVG.close + "</button>" +
-        "<div class='count' id='count'></div>" +
-        ("speechSynthesis" in window ? "<button class='icon-btn' data-act='read' aria-label='Read this step out loud'>" + SVG.speak + "</button>" : "") +
-        (SR ? "<button class='icon-btn' id='micBtn' data-act='mic' aria-label='Voice control'>" + SVG.mic + "</button>" : "") +
+        "<div class='count' id='count'></div><span class='cook-top-space' aria-hidden='true'></span>" +
         "</div><div class='progress'><div id='prog'></div></div>" +
         "<div id='timerSlot'></div>" +
-        "<div class='hear' id='hear'></div>" +
         "<div class='cook-body' id='cookBody'></div>" +
         "<div class='cook-nav'><button class='nav-btn prev' data-act='prev' id='prevBtn'>" + SVG.left + "Back</button>" +
         "<button class='nav-btn next' data-act='next' id='nextBtn'>Next" + SVG.right + "</button></div></div>";
@@ -628,8 +622,6 @@ function viewCook(id) {
 function stopCook() {
     document.body.classList.remove("cooking");
     if (!cook) return;
-    stopListening();
-    if ("speechSynthesis" in window) speechSynthesis.cancel();
     if (cook.wake) { cook.wake.release().catch(() => {}); }
     cook = null;
     const done = document.querySelector(".done");
@@ -700,15 +692,12 @@ function stepBy(d) {
     const n = Math.max(min, Math.min(last, cook.idx + d));
     if (n === cook.idx) return;
     cook.idx = n;
-    if ("speechSynthesis" in window) speechSynthesis.cancel();
     renderStep();
-    if (cook.listening) readAloud();
 }
 
 async function finishCooking() {
     if (!cook) return;
     const r = cook.r;
-    stopListening();
     if (store.get(r.id)) { r.lastCooked = Date.now(); store.save(r); }
     const el = document.createElement("div");
     el.className = "done";
@@ -772,82 +761,6 @@ function stopAlarm() {
     document.querySelectorAll(".alarm").forEach(x => x.remove());
 }
 
-// ---------- reading out loud and voice control ----------
-function readAloud() {
-    if (!("speechSynthesis" in window)) return;
-    speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(stepText().replace(/:$/, ""));
-    u.rate = 0.95;
-    speechSynthesis.speak(u);
-}
-
-function toggleMic() {
-    if (!cook) return;
-    if (cook.listening) { stopListening(); return; }
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) return;
-    cook.listening = true;
-    const btn = document.getElementById("micBtn");
-    if (btn) btn.classList.add("on", "listening");
-    setHear("Listening… say “next”, “back”, “repeat” or “set timer 10 minutes”");
-    listen(SR);
-}
-
-function listen(SR) {
-    if (!cook || !cook.listening) return;
-    const rec = new SR();
-    cook.rec = rec;
-    cook.handled = {};
-    rec.lang = navigator.language || "en-US";
-    rec.continuous = true;
-    rec.interimResults = true;
-    rec.onresult = e => {
-        if (!cook) return;
-        if ("speechSynthesis" in window && speechSynthesis.speaking) return; // don't hear ourselves
-        for (let i = e.resultIndex; i < e.results.length; i++) {
-            if (cook.handled[i]) continue;
-            const said = e.results[i][0].transcript;
-            const c = voiceCommand(said);
-            // A timer needs the whole phrase, so wait for the final words; other commands act at once.
-            if (!c || (c.cmd === "timer" && !e.results[i].isFinal)) continue;
-            cook.handled[i] = true;
-            setHear("Heard: “" + said.trim() + "”");
-            runVoice(c);
-        }
-    };
-    rec.onerror = e => {
-        if (e.error === "not-allowed" || e.error === "service-not-allowed") {
-            stopListening();
-            toast("The microphone is blocked. Allow it in the browser settings to use voice.");
-        }
-    };
-    // Phones stop listening after a while; start again while voice is on.
-    rec.onend = () => { if (cook && cook.listening && cook.rec === rec) setTimeout(() => listen(SR), 250); };
-    try { rec.start(); } catch (e) { /* already started */ }
-}
-
-function runVoice(c) {
-    switch (c.cmd) {
-        case "next": return stepBy(1);
-        case "back": return stepBy(-1);
-        case "read": return readAloud();
-        case "ingredients": if (cook && cook.r.ingredients.length) { cook.idx = -1; renderStep(); } return;
-        case "timer": return startTimer(c.seconds);
-        case "stoptimer": stopAlarm(); return stopTimer();
-    }
-}
-
-function stopListening() {
-    if (!cook) return;
-    cook.listening = false;
-    const rec = cook.rec;
-    cook.rec = null;
-    if (rec) { try { rec.abort(); } catch (e) { /* ignore */ } }
-    const btn = document.getElementById("micBtn");
-    if (btn) btn.classList.remove("on", "listening");
-    setHear("");
-}
-function setHear(t) { const el = document.getElementById("hear"); if (el) el.textContent = t; }
 
 // ================= taps =================
 document.addEventListener("click", async e => {
@@ -960,8 +873,6 @@ async function act(name, el) {
         }
         case "prev": return stepBy(-1);
         case "next": return stepBy(1);
-        case "read": return readAloud();
-        case "mic": return toggleMic();
         case "stopTimer": return stopTimer();
         case "alarmOk": return stopAlarm();
         case "cookAgain": document.querySelectorAll(".done").forEach(x => x.remove()); return;
