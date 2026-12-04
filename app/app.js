@@ -4,6 +4,7 @@
 import { recipeFromText, recipeFromMeal, findUrl, findDurations, voiceCommand } from "./parse.js";
 import { LocalStore, newId, normalize } from "./store.js";
 import { fetchRecipe } from "./fetcher.js";
+import { mealdb, searchAll, cached, wikiRecipe } from "./sources.js";
 import { confetti, play, greeting, QUIPS, CHEERS, unlockAudio, beep, chime } from "./fun.js";
 
 const C = Object.assign({ name: "Cookbook", person: "", fun: false, cloud: false, storageKey: "cookbook.v1", avatar: "" }, window.COOKBOOK || {});
@@ -19,6 +20,7 @@ let draft = null;          // a recipe waiting in the add form (from pasted text
 let pasteState = { text: "", msg: "" };
 let installEvent = null;
 let filter = "all", search = "";
+let previewHref = "#/";    // the Browse / search recipe page cooking mode was opened from
 
 // ---------- small helpers ----------
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -109,6 +111,7 @@ function route() {
         case "paste": return viewPaste();
         case "browse": return viewBrowse();
         case "meal": return viewMeal(id);
+        case "wiki": return viewWiki(id);
         case "settings": return viewSettings();
         default: return viewHome();
     }
@@ -160,22 +163,11 @@ function myMatches(q) {
 }
 
 async function findIdeas(q) {
-    const key = q.toLowerCase();
+    const key = q.toLowerCase().trim();
     if (ideaCache[key]) return ideaCache[key];
-    const byName = await mealdb("search.php?s=" + encodeURIComponent(q)).then(d => d.meals || []).catch(() => null);
-    let list = (byName || []).map(m => {
-        const r = normalize(Object.assign(recipeFromMeal(m), { id: "meal-" + m.idMeal }));
-        temp[r.id] = r;
-        return { id: m.idMeal, title: m.strMeal, image: m.strMealThumb };
-    });
-    if (list.length < 4) {
-        // "chicken", "potato"…: also try it as a main ingredient
-        const byIng = await mealdb("filter.php?i=" + encodeURIComponent(q.trim().replace(/\s+/g, "_"))).then(d => d.meals || []).catch(() => []);
-        byIng.forEach(m => { if (!list.some(x => x.id === m.idMeal)) list.push({ id: m.idMeal, title: m.strMeal, image: m.strMealThumb }); });
-    }
-    if (byName === null && !list.length) return null;
-    ideaCache[key] = list.slice(0, 12);
-    return ideaCache[key];
+    const list = await searchAll(q);
+    if (list) ideaCache[key] = list;
+    return list;
 }
 
 function webSearchUrl(q) {
@@ -207,16 +199,16 @@ function renderSearch(now) {
         if (!el) return;
         if (ideas === null) { el.innerHTML = "<p class='meta'>Couldn't load ideas. Check your internet.</p>"; return; }
         el.innerHTML = ideas.length
-            ? "<div class='sg-list'>" + ideas.map(m => sgRow(m.title, m.image, "#/meal/" + m.id, "")).join("") + "</div>"
+            ? "<p class='meta sg-count'>" + ideas.length + " recipes found</p><div class='sg-list'>" + ideas.slice(0, 60).map(m => sgRow(m.title, m.image, m.href, "", m.source)).join("") + "</div>"
             : "<p class='meta'>No ideas for that one. Try the “Search all websites” button above.</p>";
     }, now ? 0 : 350);
 }
 
-function sgRow(title, image, href, badge) {
+function sgRow(title, image, href, badge, source) {
     const img = safeUrl(image);
     return "<div class='sg' data-go='" + esc(href) + "' role='button' tabindex='0'>" +
-        "<span class='sg-pic' " + (img ? "style=\"background-image:url('" + esc(/themealdb\.com/.test(img) ? img + "/preview" : img) + "')\"" : "") + ">" + (img ? "" : I.noPic) + "</span>" +
-        "<span class='sg-t'>" + esc(title) + "</span>" + (badge ? "<span class='sg-b'>" + badge + "</span>" : "") + "<span class='sg-go'>›</span></div>";
+        "<span class='sg-pic' " + (img ? "style=\"background-image:url('" + esc(img) + "')\"" : "") + ">" + (img ? "" : I.noPic) + "</span>" +
+        "<span class='sg-t'>" + esc(title) + (source ? "<small class='sg-src'>" + esc(source) + "</small>" : "") + "</span>" + (badge ? "<span class='sg-b'>" + badge + "</span>" : "") + "<span class='sg-go'>›</span></div>";
 }
 
 function renderList() {
@@ -434,14 +426,7 @@ function viewPaste() {
 }
 
 // ---------- browse (TheMealDB, free test key "1") ----------
-const MEALDB = "https://www.themealdb.com/api/json/v1/1/";
 const browse = { cat: "", q: "", results: null, cats: null, loading: false, error: "" };
-
-async function mealdb(path) {
-    const res = await fetch(MEALDB + path);
-    if (!res.ok) throw new Error("HTTP " + res.status);
-    return res.json();
-}
 
 function viewBrowse() {
     $app.innerHTML = "<main class='wrap'>" + backLink("Home") +
@@ -473,8 +458,14 @@ async function loadBrowse() {
     browse.loading = true; browse.error = "";
     renderBrowse();
     try {
-        const d = browse.q ? await mealdb("search.php?s=" + encodeURIComponent(browse.q)) : await mealdb("filter.php?c=" + encodeURIComponent(browse.cat));
-        browse.results = d.meals || [];
+        if (browse.q) {
+            const list = await findIdeas(browse.q);
+            if (!list) throw new Error("offline");
+            browse.results = list;
+        } else {
+            const d = await mealdb("filter.php?c=" + encodeURIComponent(browse.cat));
+            browse.results = (d.meals || []).map(m => ({ id: "meal-" + m.idMeal, title: m.strMeal, image: m.strMealThumb ? m.strMealThumb + "/preview" : "", href: "#/meal/" + m.idMeal }));
+        }
     } catch (e) {
         browse.results = null;
         browse.error = "Couldn't load recipe ideas. Check your internet and try again.";
@@ -491,12 +482,13 @@ function renderBrowse() {
     if (browse.error) { el.innerHTML = "<div class='warn-box'>" + esc(browse.error) + "</div>"; return; }
     const list = browse.results || [];
     if (!list.length) { el.innerHTML = "<div class='empty'><p>No recipes found. Try another word.</p></div>"; return; }
-    el.innerHTML = "<div class='cards'>" + list.map(m => card({ id: m.idMeal, title: m.strMeal, image: m.strMealThumb }, { href: "#/meal/" + m.idMeal, noHeart: true })).join("") + "</div>";
+    el.innerHTML = "<div class='cards'>" + list.map(m => card({ id: m.id, title: m.title, image: m.image }, { href: m.href, noHeart: true })).join("") + "</div>";
 }
 
 async function viewMeal(id) {
     $app.innerHTML = "<main class='wrap'>" + backLink("Back", "#/browse") + "<div class='spinner'></div></main>";
-    let r = temp["meal-" + id];
+    let r = temp["meal-" + id] || cached("meal-" + id);
+    if (r) temp[r.id] = r;
     if (!r) {
         try {
             const d = await mealdb("lookup.php?i=" + encodeURIComponent(id));
@@ -510,11 +502,33 @@ async function viewMeal(id) {
         }
     }
     if (location.hash !== "#/meal/" + id) return;
+    previewHref = location.hash;
     const saved = store.all().find(x => x.source && x.source === r.source);
     $app.innerHTML = "<main class='wrap'>" + backLink("Back", "#/browse") +
         (saved ? "<div class='note-box'>This one is already in your cookbook. <a href='#/recipe/" + esc(saved.id) + "'>Open it</a></div>"
             : "<button class='btn solid wide' data-act='saveMeal' data-id='" + esc(r.id) + "' style='min-height:60px;font-size:1.2rem;margin-bottom:14px'>" + (FUN ? "❤️ " : "") + "Save to my cookbook</button>") +
         recipeBody(r, false) + "</main>";
+}
+
+async function viewWiki(enc) {
+    const name = decodeURIComponent(enc || "");
+    $app.innerHTML = "<main class='wrap'>" + backLink("Back", "#/") + "<div class='spinner'></div></main>";
+    let r;
+    try { r = await wikiRecipe(name); }
+    catch (e) {
+        $app.innerHTML = "<main class='wrap'>" + backLink("Back", "#/") + "<div class='warn-box'>Couldn't load that recipe. Check your internet and try again.</div></main>";
+        return;
+    }
+    if (location.hash !== "#/wiki/" + enc) return;
+    temp[r.id] = r;
+    previewHref = location.hash;
+    const usable = r.ingredients.length || r.steps.length;
+    const saved = store.all().find(x => x.source && x.source === r.source);
+    $app.innerHTML = "<main class='wrap'>" + backLink("Back", "#/") +
+        (!usable ? "<div class='warn-box'>This page doesn't have a recipe we can read. <a href='" + esc(r.source) + "' target='_blank' rel='noopener'>Open it on Wikibooks</a></div>"
+            : saved ? "<div class='note-box'>This one is already in your cookbook. <a href='#/recipe/" + esc(saved.id) + "'>Open it</a></div>"
+            : "<button class='btn solid wide' data-act='saveMeal' data-id='" + esc(r.id) + "' style='min-height:60px;font-size:1.2rem;margin-bottom:14px'>" + (FUN ? "❤️ " : "") + "Save to my cookbook</button>") +
+        recipeBody(r, false) + "<p class='source'>Recipe from the Wikibooks Cookbook (CC BY-SA).</p></main>";
 }
 
 // ---------- settings ----------
@@ -881,7 +895,10 @@ async function act(name, el) {
         case "signout":
             if (await ask("Sign out of " + C.name + "?", "Sign out")) { await cloud.signOutNow(); }
             return;
-        case "closeCook": return go(store.get(cook && cook.r.id) ? "#/recipe/" + cook.r.id : (cook ? "#/meal/" + String(cook.r.id).replace("meal-", "") : "#/"));
+        case "closeCook": {
+            const id = cook ? String(cook.r.id) : "";
+            return go(store.get(id) ? "#/recipe/" + id : temp[id] ? previewHref : "#/");
+        }
         case "prev": return stepBy(-1);
         case "next": return stepBy(1);
         case "read": return readAloud();

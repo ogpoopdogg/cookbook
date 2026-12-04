@@ -310,3 +310,45 @@ export function voiceCommand(said) {
     if (/\b(ingredients?)\b/.test(s)) return { cmd: "ingredients" };
     return null;
 }
+
+// ---------- Wikibooks Cookbook pages (wikitext) ----------
+// Wiki markup to plain text: [[Cookbook:Onion|onions]] → onions, '''bold''' → bold, templates and refs removed.
+export function wikiPlain(s) {
+    let t = String(s || "");
+    t = t.replace(/<ref[^>]*\/>/gi, "").replace(/<ref[^>]*>[\s\S]*?<\/ref>/gi, "").replace(/<!--[\s\S]*?-->/g, "");
+    for (let i = 0; i < 3; i++) t = t.replace(/\{\{[^{}]*\}\}/g, m => {
+        // keep the number in unit templates like {{convert|350|F}}
+        const p = m.slice(2, -2).split("|");
+        return /^(convert|cvt)$/i.test(p[0].trim()) && p[1] ? p[1].trim() + " " + (p[2] || "").trim() : "";
+    });
+    t = t.replace(/\[\[(?:File|Image):[^\]]*\]\]/gi, "");
+    t = t.replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, "$2").replace(/\[\[([^\]]+)\]\]/g, (m, a) => a.replace(/^Cookbook:/i, ""));
+    t = t.replace(/\[https?:\/\/\S+\s+([^\]]+)\]/g, "$1").replace(/\[https?:\/\/[^\]]+\]/g, "");
+    t = t.replace(/'''?/g, "").replace(/<[^>]+>/g, "");
+    return cleanText(t);
+}
+
+export function recipeFromWikitext(title, wikitext, url) {
+    const text = String(wikitext || "");
+    const sections = {};
+    let cur = "_top";
+    text.split("\n").forEach(line => {
+        const h = /^==+\s*(.*?)\s*==+\s*$/.exec(line);
+        if (h) { cur = h[1].toLowerCase(); return; }
+        (sections[cur] = sections[cur] || []).push(line);
+    });
+    const pick = re => Object.keys(sections).filter(k => re.test(k)).flatMap(k => sections[k]);
+    const ingLines = pick(/ingredient/);
+    const stepLines = pick(/procedure|direction|instruction|method|preparation|steps/);
+    const ingredients = ingLines.filter(l => /^\*/.test(l)).map(l => wikiPlain(l.replace(/^\*+\s*/, ""))).filter(Boolean);
+    let steps = stepLines.filter(l => /^[#*]/.test(l)).map(l => wikiPlain(l.replace(/^[#*:]+\s*/, ""))).filter(Boolean);
+    if (!steps.length) steps = stepLines.map(wikiPlain).filter(s => s.length > 3);
+    const notes = pick(/notes|tips|variations/).filter(l => /^\*/.test(l)).map(l => wikiPlain(l.replace(/^\*+\s*/, ""))).filter(Boolean).join("\n");
+    const servings = (/\|\s*servings\s*=\s*([^|\n}]+)/i.exec(text) || [])[1] || "";
+    const time = (/\|\s*time\s*=\s*([^|\n}]+)/i.exec(text) || [])[1] || "";
+    return {
+        title: String(title || "").replace(/^Cookbook:/i, "").trim() || "Recipe",
+        ingredients, steps, notes,
+        image: "", source: url || "", servings: wikiPlain(servings), totalTime: wikiPlain(time)
+    };
+}

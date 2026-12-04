@@ -246,3 +246,5 @@ body.cooking .toast.show { transform: translateX(-50%) translateY(0); }
 .install-steps { font-size: 1.1rem; padding-left: 1.3em; }
 .install-steps li { margin: 8px 0; }
 body:has(.install-bar) .toast { bottom: calc(96px + env(safe-area-inset-bottom)); }
+.sg-src { display: block; font-weight: 500; font-size: .8rem; color: var(--soft); margin-top: 2px; }
+.sg-count { margin: 0 4px 8px; }

@@ -121,3 +121,35 @@ test("voice commands", () => {
 test("cleanText handles double-encoded entities and tags", () => {
     assert.equal(cleanText("1 &amp;frac12; cup <i>milk</i>"), "1 ½ cup milk");
 });
+
+import { recipeFromWikitext, wikiPlain } from "../app/parse.js";
+
+test("Wikibooks Cookbook pages", () => {
+    const wt = `{{recipe summary|category=Pasta recipes|servings=4|time=30 minutes|difficulty=2}}
+'''Spaghetti aglio e olio''' is a simple [[Cookbook:Pasta|pasta]] dish.<ref>A book</ref>
+
+== Ingredients ==
+* 400 [[Cookbook:Gram|g]] [[Cookbook:Spaghetti|spaghetti]]
+* 4 cloves [[Cookbook:Garlic]], sliced
+* {{convert|60|ml}} olive oil
+
+== Procedure ==
+# Boil the pasta in salted water for about 10 minutes.
+# Warm the oil and '''gently''' fry the garlic.
+#: Don't let it brown.
+# Toss together and serve.
+
+== Notes, tips, and variations ==
+* Add chili flakes for heat.
+`;
+    const r = recipeFromWikitext("Cookbook:Spaghetti Aglio e Olio", wt, "https://en.wikibooks.org/wiki/Cookbook:Spaghetti_Aglio_e_Olio");
+    assert.equal(r.title, "Spaghetti Aglio e Olio");
+    assert.deepEqual(r.ingredients, ["400 g spaghetti", "4 cloves Garlic, sliced", "60 ml olive oil"]);
+    assert.equal(r.steps[0], "Boil the pasta in salted water for about 10 minutes.");
+    assert.equal(r.steps[1], "Warm the oil and gently fry the garlic.");
+    assert.equal(r.steps.length, 4);
+    assert.equal(r.notes, "Add chili flakes for heat.");
+    assert.equal(r.servings, "4");
+    assert.equal(r.totalTime, "30 minutes");
+    assert.equal(wikiPlain("[[File:x.jpg|thumb]]Mix [https://e.com well]"), "Mix well");
+});

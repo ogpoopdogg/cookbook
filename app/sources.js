@@ -1,0 +1,111 @@
+// Recipe ideas from free recipe libraries, searched together:
+//   TheMealDB  (free test key "1"): by name, each word, category, cuisine and main ingredient
+//   Wikibooks Cookbook (no key; CORS with origin=*): thousands of community recipes, CC BY-SA
+import { recipeFromMeal, recipeFromWikitext } from "./parse.js";
+import { normalize } from "./store.js";
+
+export const MEALDB = "https://www.themealdb.com/api/json/v1/1/";
+const WIKI = "https://en.wikibooks.org/w/api.php";
+const cache = {};          // recipes already downloaded, by id ("meal-123", "wiki-Title")
+
+async function getJson(url, ms) {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), ms || 10000);
+    try {
+        const res = await fetch(url, { signal: ctrl.signal });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        return await res.json();
+    } finally { clearTimeout(t); }
+}
+export const mealdb = path => getJson(MEALDB + path);
+
+let lists = null;
+function mealLists() {
+    if (!lists) lists = Promise.all([
+        mealdb("list.php?c=list").then(d => (d.meals || []).map(x => x.strCategory).filter(Boolean)).catch(() => []),
+        mealdb("list.php?a=list").then(d => (d.meals || []).map(x => x.strArea).filter(Boolean)).catch(() => [])
+    ]);
+    return lists;
+}
+
+const ADJ = { italian: "Italian", mexican: "Mexican", chinese: "Chinese", indian: "Indian", japanese: "Japanese", french: "French", thai: "Thai", greek: "Greek", british: "British", american: "American", canadian: "Canadian", spanish: "Spanish", irish: "Irish", jamaican: "Jamaican", vietnamese: "Vietnamese", moroccan: "Moroccan", turkish: "Turkish", polish: "Polish" };
+const singular = w => w.replace(/(ies)$/, "y").replace(/(es|s)$/, "");
+
+function mealItem(m) {
+    return { id: "meal-" + m.idMeal, title: m.strMeal, image: m.strMealThumb ? m.strMealThumb + "/preview" : "", source: "TheMealDB", href: "#/meal/" + m.idMeal };
+}
+
+export async function searchMealDb(q) {
+    const words = q.toLowerCase().split(/\s+/).filter(w => w.length >= 3);
+    const [cats, areas] = await mealLists();
+    const jobs = [mealdb("search.php?s=" + encodeURIComponent(q)).then(d => ({ rank: 0, meals: d.meals || [] }))];
+    words.forEach(w => {
+        if (words.length > 1) jobs.push(mealdb("search.php?s=" + encodeURIComponent(w)).then(d => ({ rank: 2, meals: d.meals || [] })));
+        const cat = cats.find(c => singular(c.toLowerCase()) === singular(w));
+        if (cat) jobs.push(mealdb("filter.php?c=" + encodeURIComponent(cat)).then(d => ({ rank: 1, meals: d.meals || [] })));
+        const area = areas.find(a => a.toLowerCase() === w) || ADJ[w];
+        if (area) jobs.push(mealdb("filter.php?a=" + encodeURIComponent(area)).then(d => ({ rank: 1, meals: d.meals || [] })));
+        jobs.push(mealdb("filter.php?i=" + encodeURIComponent(singular(w))).then(d => ({ rank: 1, meals: d.meals || [] })));
+        if (singular(w) !== w) jobs.push(mealdb("filter.php?i=" + encodeURIComponent(w)).then(d => ({ rank: 1, meals: d.meals || [] })));
+    });
+    const results = await Promise.allSettled(jobs);
+    if (results.every(r => r.status === "rejected")) throw new Error("TheMealDB unreachable");
+    const seen = new Map();
+    results.filter(r => r.status === "fulfilled").sort((a, b) => a.value.rank - b.value.rank).forEach(r => r.value.meals.forEach(m => {
+        if (seen.has(m.idMeal)) return;
+        if (m.strInstructions) cache["meal-" + m.idMeal] = normalize(Object.assign(recipeFromMeal(m), { id: "meal-" + m.idMeal }));
+        seen.set(m.idMeal, mealItem(m));
+    }));
+    // titles that contain the words first
+    return [...seen.values()].sort((a, b) => score(b.title, words) - score(a.title, words));
+}
+
+function score(title, words) {
+    const t = title.toLowerCase();
+    return words.reduce((n, w) => n + (t.includes(singular(w)) ? 1 : 0), 0);
+}
+
+export async function searchWikibooks(q) {
+    const base = WIKI + "?action=query&format=json&origin=*&generator=search&gsrnamespace=102&gsrlimit=30&prop=pageimages&piprop=thumbnail&pithumbsize=240&gsrsearch=";
+    let d = await getJson(base + encodeURIComponent(q + ' hastemplate:"Recipe summary"'));
+    if (!d.query) d = await getJson(base + encodeURIComponent(q));
+    const pages = Object.values((d.query && d.query.pages) || {}).sort((a, b) => (a.index || 0) - (b.index || 0));
+    return pages
+        .filter(p => /^Cookbook:/.test(p.title) && !/\//.test(p.title.slice(9)))
+        .map(p => ({
+            id: wikiId(p.title.slice(9)), title: p.title.slice(9), image: (p.thumbnail && p.thumbnail.source) || "",
+            source: "Wikibooks", href: "#/wiki/" + encodeURIComponent(p.title.slice(9))
+        }));
+}
+
+// Everything at once. Each source that answers adds its results; one failing doesn't stop the rest.
+export async function searchAll(q) {
+    const [meal, wiki] = await Promise.allSettled([searchMealDb(q), searchWikibooks(q)]);
+    if (meal.status === "rejected" && wiki.status === "rejected") return null;
+    const a = meal.status === "fulfilled" ? meal.value : [], b = wiki.status === "fulfilled" ? wiki.value : [];
+    // mix them so both sources show near the top
+    const out = [];
+    for (let i = 0; i < Math.max(a.length, b.length); i++) { if (a[i]) out.push(a[i]); if (b[i]) out.push(b[i]); }
+    return out;
+}
+
+export function cached(id) { return cache[id] || null; }
+
+// Safe in a web address and as a database key.
+export function wikiId(name) { return "wiki-" + String(name).replace(/[^A-Za-z0-9]+/g, "_"); }
+
+export async function wikiRecipe(name) {
+    const id = wikiId(name);
+    if (cache[id]) return cache[id];
+    const d = await getJson(WIKI + "?action=parse&format=json&origin=*&redirects=1&prop=wikitext&page=" + encodeURIComponent("Cookbook:" + name));
+    if (!d.parse) throw new Error("not found");
+    const url = "https://en.wikibooks.org/wiki/" + encodeURIComponent(("Cookbook:" + name).replace(/ /g, "_"));
+    const r = recipeFromWikitext(d.parse.title, d.parse.wikitext && d.parse.wikitext["*"], url);
+    try {
+        const img = await getJson(WIKI + "?action=query&format=json&origin=*&prop=pageimages&piprop=thumbnail&pithumbsize=800&titles=" + encodeURIComponent(d.parse.title));
+        const p = Object.values((img.query && img.query.pages) || {})[0];
+        if (p && p.thumbnail) r.image = p.thumbnail.source;
+    } catch (e) { /* no picture */ }
+    cache[id] = normalize(Object.assign(r, { id }));
+    return cache[id];
+}
