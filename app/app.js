@@ -1023,6 +1023,8 @@ function uploadPhoneRecipes(cs) {
 }
 
 async function boot() {
+    // Lets buttons show their pressed look the moment a finger touches them.
+    document.addEventListener("touchstart", () => {}, { passive: true });
     if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
     // Ask Chrome to never clear this app's saved recipes to free up space.
     try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch (e) { /* older browser */ }
