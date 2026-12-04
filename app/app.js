@@ -892,12 +892,12 @@ function startWith(s) {
 }
 
 function viewSignIn(msg) {
-    $app.innerHTML = header("Sign in with your E&C account") + "<main class='wrap'>" +
+    $app.innerHTML = header(FUN ? "Sign in once, and every recipe saves itself" : "Sign in with your E&C account") + "<main class='wrap'>" +
         "<form id='signin' class='section' autocomplete='on'>" +
-        "<label class='f' for='sEmail'>Email</label><input class='in' id='sEmail' name='username' autocomplete='username' inputmode='email' autocapitalize='none' placeholder='name@ec.com' required>" +
+        "<label class='f' for='sEmail'>Email</label><input class='in' id='sEmail' name='username' autocomplete='username' inputmode='email' autocapitalize='none' placeholder='" + (FUN ? "mel@ec.com" : "name@ec.com") + "' required>" +
         "<label class='f' for='sPass'>Password</label><input class='in' id='sPass' name='password' type='password' autocomplete='current-password' required>" +
-        "<p class='meta' id='sMsg' role='alert' style='margin-top:12px'>" + esc(msg || "Use the same sign-in as Timeclock and the other E&C apps.") + "</p>" +
-        "<button class='btn solid wide' id='sBtn' style='min-height:60px;font-size:1.2rem'>Sign in</button></form></main>";
+        "<p class='meta' id='sMsg' role='alert' style='margin-top:12px'>" + esc(msg || (FUN ? "You'll stay signed in on this phone." : "Use the same sign-in as Timeclock and the other E&C apps.")) + "</p>" +
+        "<button class='btn solid wide' id='sBtn' style='min-height:60px;font-size:1.2rem'>" + (FUN ? "Let's cook! 👩‍🍳" : "Sign in") + "</button></form></main>";
     document.getElementById("signin").addEventListener("submit", async e => {
         e.preventDefault();
         const btn = document.getElementById("sBtn"), m = document.getElementById("sMsg");
@@ -909,6 +909,17 @@ function viewSignIn(msg) {
             btn.disabled = false;
         }
     });
+}
+
+// Recipes saved on this phone before saving to the account was switched on get sent up once.
+function uploadPhoneRecipes(cs) {
+    try {
+        const old = new LocalStore(C.storageKey);
+        const list = old.all();
+        if (!list.length) return;
+        list.forEach(r => { if (!cs.get(r.id)) cs.save(r); });
+        localStorage.removeItem(C.storageKey);
+    } catch (e) { /* leave them on the phone */ }
 }
 
 async function boot() {
@@ -928,7 +939,9 @@ async function boot() {
         store = null;
         user = u;
         if (!u) return viewSignIn();
-        startWith(new cloud.CloudStore(u.uid));
+        const cs = new cloud.CloudStore(u.uid);
+        uploadPhoneRecipes(cs);
+        startWith(cs);
     });
 }
 

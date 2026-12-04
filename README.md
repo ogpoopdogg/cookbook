@@ -4,7 +4,7 @@ Two versions of one recipe app, both installable on a phone (PWA):
 
 | Version | Address | Who | Recipes saved |
 | --- | --- | --- | --- |
-| **Melissa's Recipes** | `https://app.eandccourier.ca/cookbook/melissa/` | Mel | On her phone only |
+| **Melissa's Recipes** | `https://app.eandccourier.ca/cookbook/melissa/` | Mel (her own E&C sign-in) | In Firebase, under her account |
 | **Cookbook** | `https://app.eandccourier.ca/cookbook/` | Anyone with an E&C sign-in | In Firebase, under each person's account |
 
 `ogpoopdogg.github.io/cookbook/...` works too: GitHub sends it to app.eandccourier.ca, because the
@@ -56,11 +56,11 @@ says the free tier "is ideal for development and educational use" and stays free
 projects", and that an app shipped publicly should use a supporter (production) key, a one-time £10 upgrade.
 To switch keys, change `MEALDB` in `app/app.js`. See https://themealdb.com/documentation.
 
-## Plain Cookbook: database rules (required once)
+## Database rule (required once, both versions)
 
-The plain Cookbook uses the E&C Firebase project (`eandccourier-36fcc`) and its existing sign-in accounts.
-Each person's recipes are stored at `cookbook/users/<uid>/recipes/<recipe id>`. Until the rule below is
-published, the app still works but keeps recipes on that phone only, and says so.
+Both versions use the E&C Firebase project (`eandccourier-36fcc`) and its existing sign-in accounts.
+Each person's recipes are stored at `cookbook/users/<uid>/recipes/<recipe id>`. Every change saves automatically. A copy stays on the phone so it opens instantly and works without signal. Until the rule below is
+published, recipes stay on that phone only, and the app says so. Recipes saved on a phone before signing in are sent up on the first sign-in.
 
 In the Firebase console: **Realtime Database > Rules**. Add this inside the top-level `"rules"` object,
 next to the existing entries (like `timeclock`), then **Publish**:
