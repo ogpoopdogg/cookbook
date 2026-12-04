@@ -6,7 +6,7 @@ import { LocalStore, newId, normalize } from "./store.js";
 import { fetchRecipe } from "./fetcher.js";
 import { mealdb, searchAll, cached, wikiRecipe, spoonRecipe, extRecipe, EXT_CREDITS, LIBRARY, hasSpoonacular } from "./sources.js";
 import { CATEGORIES, findCategory, trimIdeas } from "./categories.js";
-import { confetti, play, greeting, QUIPS, CHEERS, unlockAudio, beep, chime } from "./fun.js";
+import { confetti, play, greeting, CHEERS, unlockAudio, beep, chime } from "./fun.js";
 
 const C = Object.assign({ name: "Cookbook", person: "", fun: false, cloud: false, storageKey: "cookbook.v1", avatar: "" }, window.COOKBOOK || {});
 const FUN = !!C.fun;
@@ -86,7 +86,7 @@ function ask(question, yes, no) {
 // ---------- header ----------
 function header(sub) {
     if (FUN) {
-        return "<header class='top'><button class='avatar-btn' data-act='quip' aria-label='Say hi'>" +
+        return "<header class='top'><button class='avatar-btn' data-act='quip' aria-label='Tell me a joke'>" +
             "<img class='avatar' id='avatar' src='" + esc(C.avatar) + "' alt='" + esc(C.person) + "'></button>" +
             "<div><h1>" + esc(C.name) + "</h1><p class='hello'>" + esc(sub || greeting(C.person)) + "</p></div></header>";
     }
@@ -852,6 +852,8 @@ function setHear(t) { const el = document.getElementById("hear"); if (el) el.tex
 // ================= taps =================
 document.addEventListener("click", async e => {
     const t = e.target;
+    // tapping anywhere else puts the joke bubble away
+    if (!t.closest(".bubble, .avatar-btn")) document.querySelectorAll(".bubble").forEach(b => b.remove());
     const heart = t.closest("[data-heart]");
     if (heart) { e.stopPropagation(); return toggleFav(heart.dataset.heart, heart); }
     const goEl = t.closest("[data-go]");
@@ -882,21 +884,38 @@ document.addEventListener("keydown", e => {
     if (e.key === "Escape") go("#/recipe/" + cook.r.id);
 });
 
+// ---------- jokes: tap Mel's picture for a question, tap again for the answer, and so on ----------
+let joke = null, jokeStep = 0, jokeBusy = false;
+async function tellJoke() {
+    const btn = document.querySelector(".avatar-btn"), img = document.getElementById("avatar");
+    if (!btn || jokeBusy) return;
+    play(img, "wave");
+    let text, hint;
+    if (joke && jokeStep === 1) {
+        text = esc(joke[1]); hint = "😂 Tap me for another";
+        jokeStep = 2;
+    } else {
+        jokeBusy = true;
+        try { joke = await (await import("./jokes.js")).nextJoke(); }
+        catch (e) { joke = ["What do you call a cook with no internet?", "Still the best cook ever! ❤️"]; }
+        jokeBusy = false;
+        text = joke[0].split(" / ").map(esc).join("<br>"); hint = "Tap me for the answer 👆";
+        jokeStep = 1;
+    }
+    document.querySelectorAll(".bubble").forEach(b => b.remove());
+    const b = document.createElement("div");
+    b.className = "bubble joke" + (jokeStep === 2 ? " answer" : "");
+    b.setAttribute("role", "status");
+    b.innerHTML = "<span class='bubble-text'>" + text + "</span><small>" + hint + "</small>";
+    b.addEventListener("click", e => { e.stopPropagation(); tellJoke(); });
+    btn.closest(".top").appendChild(b);
+}
+
 async function act(name, el) {
     switch (name) {
         case "paste": return startPaste();
         case "clearSearch": { search = ""; const s = document.getElementById("search"); if (s) { s.value = ""; s.focus(); } return renderSearch(); }
-        case "quip": {
-            const btn = el, img = document.getElementById("avatar");
-            play(img, "wave");
-            document.querySelectorAll(".bubble").forEach(b => b.remove());
-            const b = document.createElement("span");
-            b.className = "bubble";
-            b.textContent = QUIPS[Math.floor(Math.random() * QUIPS.length)];
-            btn.appendChild(b);
-            setTimeout(() => b.remove(), 2600);
-            return;
-        }
+        case "quip": return tellJoke();
         case "install":
             if (installEvent) {
                 const ev = installEvent;

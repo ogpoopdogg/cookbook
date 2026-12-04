@@ -83,6 +83,14 @@ The search box and Recipe ideas search these together (`app/sources.js`), taking
 - **Melissa's sign-in**: her email is never in the code (the repo is public). The phone remembers it after her first
   sign-in, and after that she only types her password.
 
+## Jokes (Melissa's Recipes)
+
+Tapping Mel's picture shows a joke in a speech bubble: the question first, then the answer on the next tap, then
+the next joke. `app/jokes.json` has about 350 clean jokes picked from the Official Joke API's list
+(https://github.com/15Dkatz/official_joke_api, MIT licence; programming jokes and anything rude left out), so it
+works offline. With internet, every other joke comes from icanhazdadjoke.com or JokeAPI (safe mode, rude, religious
+and political jokes filtered out); both are free with no key. Jokes she has seen are remembered and skipped.
+
 ## Database rule (required once, both versions)
 
 Both versions use the E&C Firebase project (`eandccourier-36fcc`) and its existing sign-in accounts.

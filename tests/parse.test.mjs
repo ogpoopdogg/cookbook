@@ -200,3 +200,13 @@ test("Title word matching for search and categories", async () => {
         ["Eggplant", "eggs", false], ["Hamburgers", "burgers", true]];
     cases.forEach(([t, w, want]) => assert.equal(titleHasWord(t, w), want, t + " / " + w));
 });
+
+test("Jokes split into a question and an answer", async () => {
+    globalThis.localStorage = { getItem: () => null, setItem: () => {} };
+    const { splitJoke } = await import("../app/jokes.js");
+    assert.deepEqual(splitJoke("Why couldn't the pony sing? She was a little hoarse."), ["Why couldn't the pony sing?", "She was a little hoarse."]);
+    assert.equal(splitJoke("I'm reading a book about anti-gravity. It's impossible to put down."), null);
+    const fs = await import("node:fs");
+    const list = JSON.parse(fs.readFileSync(new URL("../app/jokes.json", import.meta.url), "utf8"));
+    assert.ok(list.length > 300 && list.every(j => j.length === 2 && j[0] && j[1]));
+});
