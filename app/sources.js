@@ -2,7 +2,11 @@
 //   TheMealDB  (free test key "1"): by name, each word, category, cuisine and main ingredient
 //   Wikibooks Cookbook (no key; CORS with origin=*): thousands of community recipes, CC BY-SA
 //   spoonacular (free key, 50 points a day)
-import { recipeFromMeal, recipeFromWikitext, recipeFromSpoon } from "./parse.js";
+//   USDA MyPlate Kitchen via myplate.food (no key, public domain, ~1,000 recipes; 20 a minute and 100 recipe
+//     opens a day for each phone): https://myplate.food/api
+//   Cooklang Federation (no key, ~8,000 community recipes): https://recipes.cooklang.org/about
+//   TheCocktailDB (free test key "1", drinks; same makers as TheMealDB)
+import { recipeFromMeal, recipeFromWikitext, recipeFromSpoon, recipeFromMyPlate, recipeFromCooklang, recipeFromDrink } from "./parse.js";
 import { normalize } from "./store.js";
 
 export const MEALDB = "https://www.themealdb.com/api/json/v1/1/";
@@ -115,11 +119,65 @@ export async function spoonRecipe(id) {
     return cache[key];
 }
 
+// ---------- USDA MyPlate Kitchen, Cooklang Federation, TheCocktailDB ----------
+const PLATE = "https://myplate.food/api/v1/recipes";
+const COOKLANG = "https://recipes.cooklang.org/api/";
+const DRINKS = "https://www.thecocktaildb.com/api/json/v1/1/";
+
+export async function searchMyPlate(q) {
+    const d = await getJson(PLATE + "?limit=40&q=" + encodeURIComponent(q));
+    return (d.results || []).map(r => ({ id: "plate-" + r.slug, title: r.name, image: r.image_url || "", source: "MyPlate Kitchen", href: "#/x/plate-" + r.slug }));
+}
+
+export async function searchCooklang(q) {
+    const d = await getJson(COOKLANG + "search?limit=40&q=" + encodeURIComponent(q));
+    return (d.results || []).filter(r => !r.locale || r.locale === "en")
+        .map(r => ({ id: "cl-" + r.id, title: r.title, image: r.image_url || "", source: "Cooklang", href: "#/x/cl-" + r.id }));
+}
+
+const drinkItem = dr => ({ id: "drink-" + dr.idDrink, title: dr.strDrink, image: dr.strDrinkThumb ? dr.strDrinkThumb + "/preview" : "", source: "TheCocktailDB", href: "#/x/drink-" + dr.idDrink });
+export async function searchDrinks(q) {
+    const d = await getJson(DRINKS + "search.php?s=" + encodeURIComponent(q));
+    const list = (d.drinks || []).filter(Boolean);
+    list.forEach(dr => { if (dr.strInstructions) cache["drink-" + dr.idDrink] = normalize(Object.assign(recipeFromDrink(dr), { id: "drink-" + dr.idDrink })); });
+    let out = list.map(drinkItem);
+    // "vodka" or "lemon": drinks made with it
+    if (out.length < 5 && !/\s/.test(q.trim())) {
+        try {
+            const f = await getJson(DRINKS + "filter.php?i=" + encodeURIComponent(q.trim()));
+            const more = (Array.isArray(f.drinks) ? f.drinks : []).map(drinkItem).filter(x => !out.some(o => o.id === x.id));
+            out = out.concat(more);
+        } catch (e) { /* none */ }
+    }
+    return out;
+}
+
+// One recipe from any of these three, by its id ("plate-slug", "cl-123", "drink-123").
+export async function extRecipe(id) {
+    if (cache[id]) return cache[id];
+    let r;
+    if (id.startsWith("plate-")) r = recipeFromMyPlate(await getJson(PLATE + "/" + encodeURIComponent(id.slice(6))));
+    else if (id.startsWith("cl-")) r = recipeFromCooklang(await getJson(COOKLANG + "recipes/" + encodeURIComponent(id.slice(3))));
+    else if (id.startsWith("drink-")) {
+        const d = await getJson(DRINKS + "lookup.php?i=" + encodeURIComponent(id.slice(6)));
+        r = recipeFromDrink(d.drinks && d.drinks[0]);
+    }
+    if (!r) throw new Error("not found");
+    cache[id] = normalize(Object.assign(r, { id }));
+    return cache[id];
+}
+
+export const EXT_CREDITS = {
+    plate: "Recipe from the USDA MyPlate Kitchen (public domain), via <a href='https://myplate.food' target='_blank' rel='noopener'>myplate.food</a>.",
+    cl: "Recipe shared by a home cook through the <a href='https://recipes.cooklang.org' target='_blank' rel='noopener'>Cooklang Federation</a>.",
+    drink: "Drink from <a href='https://www.thecocktaildb.com' target='_blank' rel='noopener'>TheCocktailDB</a>."
+};
+
 export const hasSpoonacular = () => spoonUsed;
 
 // Everything at once. Each source that answers adds its results; one failing doesn't stop the rest.
 export async function searchAll(q) {
-    const results = await Promise.allSettled([searchMealDb(q), searchWikibooks(q), searchSpoonacular(q)]);
+    const results = await Promise.allSettled([searchMealDb(q), searchWikibooks(q), searchSpoonacular(q), searchMyPlate(q), searchCooklang(q), searchDrinks(q)]);
     if (results.every(r => r.status === "rejected")) return null;
     const lists = results.map(r => r.status === "fulfilled" ? r.value : []);
     // take turns between sources so each shows near the top

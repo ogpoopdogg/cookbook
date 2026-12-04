@@ -153,3 +153,27 @@ test("Wikibooks Cookbook pages", () => {
     assert.equal(r.totalTime, "30 minutes");
     assert.equal(wikiPlain("[[File:x.jpg|thumb]]Mix [https://e.com well]"), "Mix well");
 });
+
+test("Cooklang text becomes plain steps and ingredients", async () => {
+    const { recipeFromCooklang } = await import("../app/parse.js");
+    const content = "---\nservings: 4\nsource: https://example.com/pineapple-chicken\n---\n>> [auto scale]: true\n\n" +
+        "In a #medium saucepan{}, bring the @orange juice{1%cup} and @oregano{1%tsp}(mexican) to a boil. Cook for ~{5%minutes}.\n\n" +
+        "Add @&oil{1%tbsp}, then @salt and @garlic{4%cloves}. -- a note\n";
+    const r = recipeFromCooklang({ title: "Pineapple Chicken", content, servings: 4, total_time_minutes: 55,
+        ingredients: [{ name: "orange juice", quantity: 1, unit: "cup" }, { name: "salt", quantity: 0.5, unit: "tsp" }, { name: "garlic", quantity: null, unit: null }] });
+    assert.deepEqual(r.steps, ["In a medium saucepan, bring the orange juice and oregano to a boil. Cook for 5 minutes.", "Add oil, then salt and garlic."]);
+    assert.deepEqual(r.ingredients, ["1 cup orange juice", "1/2 tsp salt", "garlic"]);
+    assert.equal(r.source, "https://example.com/pineapple-chicken");
+    assert.equal(r.totalTime, "55 min");
+});
+
+test("MyPlate Kitchen and TheCocktailDB recipes", async () => {
+    const { recipeFromMyPlate, recipeFromDrink } = await import("../app/parse.js");
+    const p = recipeFromMyPlate({ name: "2-Step Chicken", yield: "4 Servings", directions: "Heat oil. Add chicken.",
+        ingredients: [{ text: "1 tablespoon vegetable oil", note: "or cooking oil of choice" }, { text: "2 chicken breasts", note: null }], canonical_url: "https://myplate.food/recipes/2-step-chicken" });
+    assert.deepEqual(p.ingredients, ["1 tablespoon vegetable oil (or cooking oil of choice)", "2 chicken breasts"]);
+    assert.ok(p.steps.length >= 1 && p.servings === "4 Servings");
+    const d = recipeFromDrink({ idDrink: "11007", strDrink: "Margarita", strInstructions: "Shake with ice.", strIngredient1: "Tequila", strMeasure1: "1 1/2 oz ", strIngredient2: "Salt", strMeasure2: null, strGlass: "Cocktail glass" });
+    assert.deepEqual(d.ingredients, ["1 1/2 oz Tequila", "Salt"]);
+    assert.deepEqual(d.steps, ["Shake with ice."]);
+});

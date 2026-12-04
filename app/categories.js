@@ -22,6 +22,7 @@ export const CATEGORIES = [
     { name: "Sides", emoji: "🥔", meal: "Side", subs: ["Potatoes", "Mashed potatoes", "Rice", "Roasted vegetables", "Corn", "Stuffing", "Gravy", "Carrots", "Green beans", "Fries", "Yorkshire pudding"] },
     { name: "Snacks & party", emoji: "🎉", meal: "Starter", subs: ["Dip", "Nachos", "Deviled eggs", "Spring rolls", "Bruschetta", "Sausage rolls", "Meatballs", "Cheese ball", "Wings", "Hummus", "Pizza bites", "Salsa"] },
     { name: "World food", emoji: "🌎", loose: true, subs: ["Italian", "Mexican", "Chinese", "Indian", "Thai", "Japanese", "French", "Greek", "Canadian", "British", "Jamaican", "Moroccan", "Spanish", "Korean", "Vietnamese", "Irish", "Turkish", "Filipino"] },
+    { name: "Drinks", emoji: "🍹", loose: true, subs: ["Margarita", "Mojito", "Martini", "Sangria", "Punch", "Daiquiri", "Coffee", "Hot chocolate", "Lemonade", "Eggnog", "Smoothie", "Shake", "Vodka", "Rum", "Gin", "Tequila", "Whiskey"] },
     { name: "Holidays", emoji: "🎄", loose: true, subs: ["Christmas", "Thanksgiving", "Easter", "Halloween", "Valentine", "Birthday", "Barbecue", "Picnic"] }
 ].map(c => Object.assign(c, { subs: c.subs.map(s => Array.isArray(s) ? { label: s[0], q: s[1] } : { label: s, q: s.toLowerCase() }) }));
 

@@ -60,6 +60,13 @@ The search box and Recipe ideas search these together (`app/sources.js`), taking
   The free plan gives 50 points a day, shared by everyone using the app, and requires a backlink, which the app shows
   ("powered by spoonacular"). When the day's points run out it's skipped until later.
   See https://spoonacular.com/food-api/pricing.
+- **USDA MyPlate Kitchen** (no key): about 1,000 public-domain recipes through the free myplate.food API, which allows
+  browser calls. Limits are per phone: 20 searches a minute and 100 recipe opens a day. See https://myplate.food/api.
+- **Cooklang Federation** (no key): about 8,000 recipes that home cooks publish in the Cooklang format. The API allows
+  browser calls and needs no key. See https://recipes.cooklang.org/about. The app turns the Cooklang text into plain steps.
+- **TheCocktailDB** (free test key "1", same makers and terms as TheMealDB): drinks, with a Drinks category in Recipe ideas.
+  See https://www.thecocktaildb.com/api.php.
+- Every source above includes full cooking steps. Justin asked for sources without steps to be left out (forkify was removed).
 - **Melissa's sign-in**: her email is never in the code (the repo is public). The phone remembers it after her first
   sign-in, and after that she only types her password.
 

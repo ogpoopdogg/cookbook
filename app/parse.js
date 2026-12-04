@@ -370,3 +370,88 @@ export function recipeFromSpoon(d) {
         totalTime: d && d.readyInMinutes ? d.readyInMinutes + " min" : ""
     };
 }
+
+// ---------- more free sources ----------
+
+// USDA MyPlate Kitchen recipe, from the myplate.food API (public domain).
+export function recipeFromMyPlate(d) {
+    if (!d) return null;
+    return {
+        title: cleanText(d.name || "Recipe"),
+        ingredients: (d.ingredients || []).map(i => cleanText(i && (i.text + (i.note ? " (" + i.note + ")" : "")))).filter(Boolean),
+        steps: splitSteps(d.directions || ""),
+        notes: cleanText(d.notes || ""),
+        image: d.image_url || "",
+        source: d.canonical_url || d.recipe_url || "",
+        servings: cleanText(d.yield || ""),
+        totalTime: ""
+    };
+}
+
+// Cooklang text ("Add @salt{1%tsp} and cook ~{5%minutes}") turned into plain steps.
+export function cooklangSteps(text) {
+    let t = String(text || "").replace(/\r/g, "");
+    t = t.replace(/^---\n[\s\S]*?\n---\n?/, "");          // front matter
+    t = t.replace(/\[-[\s\S]*?-\]/g, "");                    // block comments
+    const plain = s => s
+        .replace(/--.*$/gm, "")
+        .replace(/[@#]&?(?:\(\d+\))?([^@#~{}\n]+?)\{[^}]*\}(?:\([^)]*\))?/g, "$1")
+        .replace(/[@#]&?([\wÀ-ɏ-]+)(?:\([^)]*\))?/g, "$1")
+        .replace(/~[^{}\s]*\{\s*([^}%]*?)\s*(?:%\s*([^}]*?))?\s*\}/g, (m, n, u) => (n + (u ? " " + u : "")).trim())
+        .replace(/\s+/g, " ").trim();
+    const steps = [];
+    t.split(/\n\s*\n/).forEach(block => {
+        const lines = block.split("\n").filter(l => !/^\s*>>/.test(l) && !/^\s*=+[^=]*=*\s*$/.test(l));
+        const s = plain(lines.join(" "));
+        if (s) splitSteps(s).forEach(x => steps.push(x));
+    });
+    return steps;
+}
+
+function numberText(n) {
+    if (typeof n !== "number" || !n) return "";
+    const fr = { 0.25: "1/4", 0.5: "1/2", 0.75: "3/4", 0.33: "1/3", 0.67: "2/3" };
+    const w = Math.floor(n), p = Math.round((n - w) * 100) / 100;
+    if (!p) return String(w);
+    return fr[p] ? (w ? w + " " : "") + fr[p] : String(Math.round(n * 100) / 100);
+}
+
+// A recipe from the Cooklang Federation API.
+export function recipeFromCooklang(d) {
+    if (!d) return null;
+    const front = /^---\n([\s\S]*?)\n---/.exec(String(d.content || ""));
+    const src = front && /^source:\s*(https?:\/\/\S+)/m.exec(front[1]);
+    const seen = new Set();
+    const ingredients = (d.ingredients || []).map(i => [numberText(i.quantity), i.unit, i.name].filter(Boolean).join(" ").trim())
+        .filter(x => x && !seen.has(x.toLowerCase()) && seen.add(x.toLowerCase()));
+    return {
+        title: cleanText(d.title || "Recipe"),
+        ingredients,
+        steps: cooklangSteps(d.content),
+        notes: cleanText(d.summary || ""),
+        image: d.image_url || "",
+        source: (src && src[1]) || d.source_url || "",
+        servings: d.servings ? String(d.servings) : "",
+        totalTime: d.total_time_minutes ? d.total_time_minutes + " min" : ""
+    };
+}
+
+// A drink from TheCocktailDB (same layout as TheMealDB).
+export function recipeFromDrink(dr) {
+    if (!dr) return null;
+    const ingredients = [];
+    for (let i = 1; i <= 15; i++) {
+        const ing = (dr["strIngredient" + i] || "").trim(), mea = (dr["strMeasure" + i] || "").trim();
+        if (ing) ingredients.push((mea ? mea + " " : "") + ing);
+    }
+    return {
+        title: (dr.strDrink || "Drink").trim(),
+        ingredients,
+        steps: splitSteps(dr.strInstructions || ""),
+        notes: dr.strGlass ? "Serve in a " + dr.strGlass.toLowerCase() + "." : "",
+        image: dr.strDrinkThumb || "",
+        source: "https://www.thecocktaildb.com/drink/" + dr.idDrink,
+        servings: "",
+        totalTime: ""
+    };
+}
