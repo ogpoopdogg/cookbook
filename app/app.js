@@ -130,13 +130,12 @@ function viewHome() {
         "<button class='big' data-go='#/add'><span class='ic'>" + I.write + "</span><span>Write my own<small>Type in a family recipe</small></span></button>" +
         "<button class='big' data-go='#/browse'><span class='ic'>" + I.find + "</span><span>Recipe ideas<small>Browse by category</small></span></button>" +
         "</div>" +
-        "<div id='installSlot'></div>" +
         "<div class='list-head'><h2>" + (FUN ? "My recipes 📖" : "My recipes") + "</h2></div>" +
         (all.length ? "<div class='chips'><button class='chip" + (filter === "all" ? " on" : "") + "' data-filter='all'>All (" + all.length + ")</button>" +
             "<button class='chip" + (filter === "fav" ? " on" : "") + "' data-filter='fav'>♥ Favorites</button></div>" : "") +
         "<div id='list'></div>" +
         "<div class='foot'><button class='link-btn' data-go='#/settings'>" + (C.cloud ? "Text size and sign out" : "Text size") + "</button></div>" +
-        "</div></main>";
+        "</div></main><div id='installSlot'></div>";
     renderList();
     renderInstall();
     const s = document.getElementById("search");
@@ -247,12 +246,30 @@ function card(r, opts) {
         "</div>";
 }
 
+// "Install app" bar along the bottom of the home screen, until the app is on the home screen.
+const INSTALLED_KEY = C.storageKey + ".installed";
+function isInstalled() {
+    if (matchMedia("(display-mode: standalone)").matches || navigator.standalone) return true;
+    try { return localStorage.getItem(INSTALLED_KEY) === "1"; } catch (e) { return false; }
+}
 function renderInstall() {
     const slot = document.getElementById("installSlot");
     if (!slot) return;
-    const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
-    if (standalone || !installEvent) { slot.innerHTML = ""; return; }
-    slot.innerHTML = "<div class='install'><p>" + (FUN ? "📲 " : "") + "Put " + esc(C.name) + " on your home screen so it's one tap away.</p><button class='btn solid' data-act='install'>Add</button></div>";
+    if (isInstalled()) { slot.innerHTML = ""; return; }
+    slot.innerHTML = "<div class='install-bar'><button class='btn solid wide' data-act='install'>" +
+        (FUN ? "📲 " : "") + "Install app</button></div>";
+}
+
+function installHelp() {
+    const bg = document.createElement("div");
+    bg.className = "modal-bg";
+    bg.innerHTML = "<div class='modal' role='dialog' aria-modal='true'><h2>Install " + esc(C.name) + "</h2>" +
+        "<ol class='install-steps'><li>Tap the <b>⋮</b> menu at the top right of Chrome.</li>" +
+        "<li>Tap <b>Add to Home screen</b> (or <b>Install app</b>).</li><li>Tap <b>Install</b>.</li></ol>" +
+        "<p class='meta'>Then open it from the new icon on your home screen.</p>" +
+        "<button class='btn solid wide' data-a='ok'>Got it</button></div>";
+    bg.addEventListener("click", e => { if (e.target === bg || e.target.closest("[data-a]")) bg.remove(); });
+    document.body.appendChild(bg);
 }
 
 async function toggleFav(id, btn) {
@@ -827,7 +844,14 @@ async function act(name, el) {
             return;
         }
         case "install":
-            if (installEvent) { installEvent.prompt(); installEvent = null; renderInstall(); }
+            if (installEvent) {
+                const ev = installEvent;
+                installEvent = null;
+                ev.prompt();
+                const choice = await ev.userChoice.catch(() => null);
+                if (choice && choice.outcome === "accepted") { try { localStorage.setItem(INSTALLED_KEY, "1"); } catch (e) { /* ignore */ } }
+                renderInstall();
+            } else installHelp();
             return;
         case "delete": {
             const r = store.get(el.dataset.id);
@@ -870,7 +894,12 @@ async function act(name, el) {
 
 // ================= start =================
 window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); installEvent = e; renderInstall(); });
-window.addEventListener("appinstalled", () => { installEvent = null; renderInstall(); });
+window.addEventListener("appinstalled", () => {
+    installEvent = null;
+    try { localStorage.setItem(INSTALLED_KEY, "1"); } catch (e) { /* ignore */ }
+    renderInstall();
+    toast(FUN ? "Installed! Find Mel's Recipes on your home screen 🎉" : "Installed. Open it from your home screen.");
+});
 window.addEventListener("hashchange", route);
 
 // Something shared to the app from another app (Android share menu), see share_target in the manifest.
