@@ -1,6 +1,7 @@
 // Sign-in and saving for the plain Cookbook, using the same Firebase project and sign-in accounts as
 // the other E&C apps (Timeclock, Garage, ...). Each person's recipes are at
-// cookbook/users/<their uid>/recipes/<recipe id>. The database rules for that path are in the README.
+// cookbook/users/<their uid>/recipes/<recipe id>, and their shopping list, meal plan and cupboard list
+// are at cookbook/users/<uid>/shop, /plan and /pantry. The database rules for that path are in the README.
 //
 // A copy is kept on the phone (LocalStore) so the cookbook opens straight away and still works without
 // signal. Changes made offline are remembered in a "to send" list and sent when the connection is back.
@@ -12,7 +13,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-auth.js";
 import { getDatabase, ref, onValue, set, remove } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-database.js";
 import { firebaseConfig } from "../firebase-config.js";
-import { LocalStore, normalize } from "./store.js";
+import { LocalStore, LocalDoc, normalize } from "./store.js";
 
 const app = initializeApp(firebaseConfig);
 // Same persistence as the other E&C apps, so someone already signed in to one of them on this
@@ -107,6 +108,36 @@ export class CloudStore extends LocalStore {
         this.pending[id] = "delete";
         this.savePending();
         this.send(id);
+    }
+    close() { if (this.stop) this.stop(); }
+}
+
+// The shopping list, meal plan or cupboard list, saved at cookbook/users/<uid>/<name> with a copy on
+// the phone. A change made without signal is marked "not sent yet" and wins when the connection is back.
+export class CloudDoc extends LocalDoc {
+    constructor(uid, name, clean) {
+        super("cookbook.doc." + uid + "." + name, clean);
+        this.dirtyKey = this.key + ".unsent";
+        this.path = "cookbook/users/" + uid + "/" + name;
+        this.version = 0;
+        this.stop = onValue(ref(db, this.path), snap => {
+            if (this.unsent()) return this.send();
+            this.value = this.clean(snap.val());
+            this.persist();
+            this.emit();
+        }, err => console.warn("cookbook " + name + " read failed", err));
+    }
+    unsent() { try { return !!localStorage.getItem(this.dirtyKey); } catch (e) { return false; } }
+    set(v) {
+        super.set(v);
+        try { localStorage.setItem(this.dirtyKey, "1"); } catch (e) { /* full */ }
+        this.send();
+    }
+    send() {
+        const mine = ++this.version;
+        set(ref(db, this.path), JSON.parse(JSON.stringify(this.value))).then(() => {
+            if (mine === this.version) try { localStorage.removeItem(this.dirtyKey); } catch (e) { /* ignore */ }
+        }).catch(err => console.warn("cookbook save failed", err));
     }
     close() { if (this.stop) this.stop(); }
 }

@@ -2,7 +2,8 @@
 //   fun:   true for Melissa's Recipes (avatar, confetti, emoji); false for the plain Cookbook
 //   cloud: true to sign in with an E&C account and save recipes to Firebase (plain Cookbook)
 import { recipeFromText, recipeFromMeal, findUrl, findDurations } from "./parse.js";
-import { LocalStore, newId, normalize } from "./store.js";
+import { LocalStore, LocalDoc, newId, normalize } from "./store.js";
+import { scaleLine, addToList, itemText, cleanShop, cleanPlan, cleanPantry, dayKey, matchRecipe } from "./kitchen.js";
 import { fetchRecipe } from "./fetcher.js";
 import { mealdb, searchAll, cached, wikiRecipe, spoonRecipe, extRecipe, EXT_CREDITS, LIBRARY, hasSpoonacular } from "./sources.js";
 import { CATEGORIES, findCategory, trimIdeas } from "./categories.js";
@@ -22,6 +23,8 @@ let pasteState = { text: "", msg: "" };
 let installEvent = null;
 let filter = "all", search = "";
 let previewHref = "#/";    // the Browse / search recipe page cooking mode was opened from
+let docs = null;           // { shop, plan, pantry }: the shopping list, meal plan and cupboard list
+const scaleOf = {};        // recipe id → how much to make (1 = as written)
 
 // ---------- small helpers ----------
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -35,6 +38,10 @@ const SVG = {
     left: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>',
     right: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg>',
     close: '<svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+    cart: '<svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h2l2.4 10.5a1.5 1.5 0 001.5 1.1h8.4a1.5 1.5 0 001.5-1.1L21 8H6.2"/><circle cx="10" cy="20" r="1.4"/><circle cx="17" cy="20" r="1.4"/></svg>',
+    cal: '<svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>',
+    basket: '<svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10h18l-2 9.5a1.5 1.5 0 01-1.5 1.2h-11A1.5 1.5 0 015 19.5L3 10z"/><path d="M8 10l3-6M16 10l-3-6M9 14v3M15 14v3"/></svg>',
+    camera: '<svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l1.5-2.5h7L17 8h3a1 1 0 011 1v9a1 1 0 01-1 1H4a1 1 0 01-1-1V9a1 1 0 011-1z"/><circle cx="12" cy="13" r="3.6"/></svg>',
     pot: '<svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 10h16v6a4 4 0 01-4 4H8a4 4 0 01-4-4v-6zM2 10h20M9 6c0-1 1-1 1-2M14 6c0-1 1-1 1-2"/></svg>'
 };
 const I = {
@@ -42,6 +49,10 @@ const I = {
     write: FUN ? "✍️" : SVG.pencil,
     find: FUN ? "🔎" : SVG.search,
     heart: "♥",
+    cart: FUN ? "🛒" : SVG.cart,
+    cal: FUN ? "📅" : SVG.cal,
+    basket: FUN ? "🥕" : SVG.basket,
+    camera: FUN ? "📷" : SVG.camera,
     noPic: FUN ? "🍲" : SVG.pot
 };
 
@@ -114,6 +125,9 @@ function route() {
         case "spoon": return viewSpoon(id);
         case "x": return viewExt(id);
         case "settings": return viewSettings();
+        case "shop": return viewShop();
+        case "plan": return viewPlan();
+        case "have": return viewHave();
         default: return viewHome();
     }
 }
@@ -132,7 +146,13 @@ function viewHome() {
         "<div class='big-actions'>" +
         "<button class='big primary' data-go='#/browse'><span class='ic'>" + I.find + "</span><span>Recipes<small>Browse by category</small></span></button>" +
         "<button class='big' data-go='#/add'><span class='ic'>" + I.write + "</span><span>Write my own<small>Type in a family recipe</small></span></button>" +
+        "<button class='big' data-act='scan'><span class='ic'>" + I.camera + "</span><span>Photo of a recipe card<small>Snap a card and we'll type it in</small></span></button>" +
         "<button class='big' data-act='paste'><span class='ic'>" + I.link + "</span><span>Paste a recipe<small>Copy a recipe's link, then tap here</small></span></button>" +
+        "</div>" +
+        "<div class='tiles'>" +
+        "<button class='tile' data-go='#/shop'><span class='ic'>" + I.cart + "</span><span>Shopping list</span>" + (shopCount() ? "<b class='badge'>" + shopCount() + "</b>" : "") + "</button>" +
+        "<button class='tile' data-go='#/plan'><span class='ic'>" + I.cal + "</span><span>Meal plan</span></button>" +
+        "<button class='tile' data-go='#/have'><span class='ic'>" + I.basket + "</span><span>What can I make?</span></button>" +
         "</div>" +
         "<div class='list-head'><h2>" + (FUN ? "My recipes 📖" : "My recipes") + "</h2></div>" +
         (all.length ? "<div class='chips'><button class='chip" + (filter === "all" ? " on" : "") + "' data-filter='all'>All (" + all.length + ")</button>" +
@@ -234,7 +254,7 @@ function card(r, opts) {
     const target = (opts && opts.href) || "#/recipe/" + r.id;
     return "<div class='card' data-go='" + esc(target) + "' role='button' tabindex='0'>" +
         "<div class='pic' " + (img ? "style=\"background-image:url('" + esc(img) + "')\"" : "") + ">" + (img ? "" : I.noPic) + "</div>" +
-        "<div class='name'>" + esc(r.title) + "</div>" +
+        "<div class='name'>" + esc(r.title) + (r.rating ? "<span class='card-stars' aria-label='" + r.rating + " stars'>" + "★".repeat(r.rating) + "</span>" : "") + "</div>" +
         (opts && opts.noHeart ? "" : "<button class='heart fav" + (r.favorite ? " on" : "") + "' data-heart='" + esc(r.id) + "' aria-label='Favorite'>♥</button>") +
         "</div>";
 }
@@ -277,18 +297,63 @@ async function toggleFav(id, btn) {
 // ---------- recipe ----------
 function recipeBody(r, saved) {
     const img = safeUrl(r.image);
-    const meta = [r.totalTime && ("⏱ " + r.totalTime), r.servings && ("🍽 " + r.servings)].filter(Boolean).join("  ·  ");
+    const meta = [r.totalTime && ("⏱ " + r.totalTime), r.servings && !baseServings(r) && ("🍽 " + r.servings)].filter(Boolean).join("  ·  ");
     const src = safeUrl(r.source);
     return (img ? "<div class='hero' style=\"background-image:url('" + esc(img) + "')\"></div>" : "") +
         "<div class='title-row'><h1>" + esc(r.title) + "</h1>" + (saved ? "<button class='heart" + (r.favorite ? " on" : "") + "' data-heart='" + esc(r.id) + "' aria-label='Favorite'>♥</button>" : "") + "</div>" +
+        (saved ? "<div class='stars' id='stars' role='group' aria-label='My rating'>" + starsHtml(r) + "</div>" : "") +
         (meta ? "<p class='meta'>" + esc(meta) + "</p>" : "") +
         (r.steps.length || r.ingredients.length ? "<button class='btn solid wide start' data-go='#/cook/" + esc(r.id) + "'>" + (FUN ? "👩‍🍳 " : "") + "Start cooking ▶</button>" : "") +
-        (r.ingredients.length ? "<section class='section'><h2>Ingredients</h2><ul class='ings'>" +
-            r.ingredients.map((x, i) => "<li data-ing='" + i + "'><span class='box'>✓</span><span>" + esc(x) + "</span></li>").join("") + "</ul></section>" : "") +
+        (r.ingredients.length ? "<div class='row plan-row'><button class='btn' data-act='shopAdd' data-id='" + esc(r.id) + "'>" + (FUN ? "🛒 " : "") + "Add to list</button>" +
+            (saved ? "<button class='btn' data-act='planPick' data-id='" + esc(r.id) + "'>" + (FUN ? "📅 " : "") + "Plan it</button>" : "") + "</div>" : "") +
+        (r.ingredients.length ? "<section class='section'><div class='ing-head'><h2>Ingredients</h2>" + scalerHtml(r) + "</div><ul class='ings' id='ingList'>" + ingItems(r) + "</ul></section>" : "") +
         (r.steps.length ? "<section class='section'><h2>Steps</h2><ol class='steps'>" +
             r.steps.map(s => "<li" + (/:$/.test(s) && s.length < 60 ? " class='head'" : "") + ">" + esc(s) + "</li>").join("") + "</ol></section>" : "") +
-        (r.notes ? "<section class='section'><h2>Notes</h2><div class='notes'>" + esc(r.notes) + "</div></section>" : "") +
+        (saved ? "<section class='section'><div class='ing-head'><h2>" + (FUN ? "My notes 📝" : "Notes") + "</h2><button class='btn small' data-act='note' data-id='" + esc(r.id) + "'>" + (r.notes ? "Edit" : "Add a note") + "</button></div>" +
+            (r.notes ? "<div class='notes'>" + esc(r.notes) + "</div>" : "<p class='meta' style='margin:0'>Jot down changes, like “less salt” or “bake 5 min longer”.</p>") + "</section>"
+            : r.notes ? "<section class='section'><h2>Notes</h2><div class='notes'>" + esc(r.notes) + "</div></section>" : "") +
         (src ? "<p class='source'>From <a href='" + esc(src) + "' target='_blank' rel='noopener'>" + esc(src.replace(/^https?:\/\/(www\.)?/, "").split("/")[0]) + "</a></p>" : "");
+}
+
+function starsHtml(r) {
+    return [1, 2, 3, 4, 5].map(n => "<button class='star" + (n <= r.rating ? " on" : "") + "' data-act='star' data-id='" + esc(r.id) + "' data-n='" + n + "' aria-label='" + n + " star" + (n > 1 ? "s" : "") + "'>★</button>").join("");
+}
+
+// ---------- making more or less: amounts in the ingredients change to match ----------
+const TIMES = [0.5, 1, 1.5, 2, 3, 4];
+function baseServings(r) { const m = /\d+/.exec(r.servings || ""); return m && +m[0] > 0 && +m[0] < 100 ? +m[0] : 0; }
+function ingLines(r) { const f = scaleOf[r.id] || 1; return r.ingredients.map(x => /:$/.test(x) ? x : scaleLine(x, f)); }
+function ingItems(r) { return ingLines(r).map((x, i) => "<li data-ing='" + i + "'><span class='box'>✓</span><span>" + esc(x) + "</span></li>").join(""); }
+function scaleLabel(r) {
+    const f = scaleOf[r.id] || 1, base = baseServings(r);
+    if (base) {
+        const n = Math.max(1, Math.round(base * f));
+        // "12 cookies" → "Makes 24 cookies"; "Serves 4" or "4 servings" → "Makes 8 servings"
+        const what = r.servings.toLowerCase().replace(/[^a-z\s]/g, " ").replace(/\b(serves?|servings?|makes|yields?|about|approx|approximately|people|persons?|portions?|to)\b/g, " ").trim().replace(/\s+/g, " ");
+        return "Makes " + n + " " + (what && what.length < 25 ? what : n === 1 ? "serving" : "servings");
+    }
+    return { 0.5: "Half", 1: "As written", 1.5: "1½ times", 2: "Double", 3: "Triple", 4: "4 times" }[f] || f + " times";
+}
+function scalerHtml(r) {
+    return "<div class='scaler'><button class='icon-btn sm' data-act='scaleBy' data-d='-1' data-id='" + esc(r.id) + "' aria-label='Make less'>−</button>" +
+        "<span id='scaleLabel'>" + esc(scaleLabel(r)) + "</span>" +
+        "<button class='icon-btn sm' data-act='scaleBy' data-d='1' data-id='" + esc(r.id) + "' aria-label='Make more'>+</button></div>";
+}
+function scaleBy(id, d) {
+    const r = getRecipe(id);
+    if (!r) return;
+    const f = scaleOf[id] || 1, base = baseServings(r);
+    if (base) {
+        const step = Math.max(1, Math.round(base / 4));   // 4 servings: 1 at a time; 12 cookies: 3 at a time
+        const n = Math.max(1, Math.min(99, Math.round(base * f) + d * step));
+        scaleOf[id] = n / base;
+    } else {
+        const i = TIMES.indexOf(f) < 0 ? 1 : TIMES.indexOf(f);
+        scaleOf[id] = TIMES[Math.max(0, Math.min(TIMES.length - 1, i + d))];
+    }
+    const l = document.getElementById("scaleLabel"), list = document.getElementById("ingList");
+    if (l) l.textContent = scaleLabel(r);
+    if (list) list.innerHTML = ingItems(r);
 }
 
 function viewRecipe(id) {
@@ -306,9 +371,12 @@ function viewEdit(id) {
     const r = id ? store.get(id) : (draft || { title: "", ingredients: [], steps: [], notes: "", image: "", source: "", servings: "", totalTime: "" });
     if (id && !r) return go("#/");
     const fromPaste = !id && !!draft;
+    const photo = fromPaste && draft.photo;
     $app.innerHTML = "<main class='wrap'>" + backLink(id ? "Back" : "Home", id ? "#/recipe/" + id : "#/") +
         "<h1>" + (id ? "Edit recipe" : fromPaste ? "Check it over" : (FUN ? "Write my own ✍️" : "Write my own")) + "</h1>" +
-        (fromPaste ? "<div class='note-box'>We sorted out what you pasted. Fix anything that landed in the wrong box, then tap Save.</div>" : "") +
+        (photo ? "<div class='note-box'>Here's what we could read from your card. Handwriting can come out a bit wrong, so check each line against the photo and fix anything, then tap Save.</div>" +
+            "<img class='card-photo' src='" + esc(photo) + "' alt='Your recipe card'>"
+            : fromPaste ? "<div class='note-box'>We sorted out what you pasted. Fix anything that landed in the wrong box, then tap Save.</div>" : "") +
         "<form id='editForm' autocomplete='off'>" +
         "<label class='f' for='fTitle'>Name of the recipe</label><input class='in' id='fTitle' value='" + esc(r.title) + "' placeholder='Grandma’s apple pie' required>" +
         "<label class='f' for='fIng'>Ingredients<small>One on each line</small></label><textarea class='in' id='fIng' placeholder='2 cups flour&#10;1 cup sugar&#10;3 eggs'>" + esc(r.ingredients.join("\n")) + "</textarea>" +
@@ -567,6 +635,274 @@ async function viewExternal(hash, load, credit) {
         recipeBody(r, false) + credit + "</main>";
 }
 
+// ================= shopping list =================
+function shopItems() { return docs ? Object.values(docs.shop.get().items) : []; }
+function shopCount() { return shopItems().filter(it => !it.done).length; }
+function setShop(items) { docs.shop.set({ items }); }
+
+function addRecipeToShop(r, factor, quiet) {
+    const before = shopItems().length;
+    const items = addToList(docs.shop.get().items, r.ingredients, r.title, factor || 1);
+    setShop(items);
+    if (!quiet) {
+        const n = r.ingredients.filter(x => !/:$/.test(x.trim())).length, extra = Object.keys(items).length - before;
+        toast((FUN ? "🛒 " : "") + n + " ingredient" + (n === 1 ? "" : "s") + " added" + (extra < n ? " (" + (n - extra) + " combined with ones already on it)" : ""), "Open list", () => go("#/shop"));
+    }
+}
+
+function viewShop() {
+    $app.innerHTML = "<main class='wrap'>" + backLink("Home") + "<h1>" + (FUN ? "Shopping list 🛒" : "Shopping list") + "</h1>" +
+        "<form id='shopForm' class='add-line'><input class='in' id='shopIn' placeholder='Add something, like 2 lemons' autocomplete='off' enterkeyhint='done' aria-label='Add to the list'>" +
+        "<button class='btn solid'>Add</button></form>" +
+        "<div id='shopList'></div></main>";
+    document.getElementById("shopForm").addEventListener("submit", e => {
+        e.preventDefault();
+        const inp = document.getElementById("shopIn"), v = inp.value.trim();
+        if (!v) return;
+        inp.value = "";
+        setShop(addToList(docs.shop.get().items, [v], "", 1));
+    });
+    renderShop();
+}
+
+function renderShop() {
+    const el = document.getElementById("shopList");
+    if (!el) return;
+    const all = shopItems().sort((a, b) => a.at - b.at);
+    const todo = all.filter(it => !it.done), done = all.filter(it => it.done);
+    if (!all.length) {
+        el.innerHTML = "<div class='empty'><div class='em'>" + (FUN ? "🛒" : "") + "</div><p>Your list is empty.<br>Open a recipe and tap <b>Add to list</b>, or fill it from your <a href='#/plan'>meal plan</a>.</p></div>";
+        return;
+    }
+    const row = it => "<li class='shop-item" + (it.done ? " got" : "") + "' data-shop='" + esc(it.id) + "'><span class='box'>✓</span>" +
+        "<span class='shop-t'>" + esc(itemText(it)) + (it.from && it.from.length ? "<small>" + esc(it.from.join(", ")) + "</small>" : "") + "</span>" +
+        "<button class='shop-x' data-act='shopDel' data-id='" + esc(it.id) + "' aria-label='Remove'>✕</button></li>";
+    el.innerHTML = (todo.length ? "<section class='section'><ul class='ings shop'>" + todo.map(row).join("") + "</ul></section>" : "<div class='note-box'>" + (FUN ? "All done! 🎉 " : "All done. ") + "Everything is in the cart.</div>") +
+        (done.length ? "<section class='section'><div class='ing-head'><h2>In the cart (" + done.length + ")</h2><button class='btn small' data-act='shopClearDone'>Clear</button></div><ul class='ings shop'>" + done.map(row).join("") + "</ul></section>" : "") +
+        "<div class='row'>" + (navigator.share ? "<button class='btn' data-act='shopShare'>Share list</button>" : "") +
+        "<button class='btn danger' data-act='shopClearAll'>Clear the whole list</button></div>";
+}
+
+function toggleShop(id) {
+    const items = Object.assign({}, docs.shop.get().items);
+    if (!items[id]) return;
+    items[id] = Object.assign({}, items[id], { done: !items[id].done });
+    setShop(items);
+}
+
+// ================= meal plan =================
+let planWeek = 0;
+const DAY = 864e5;
+function planDays() {
+    const start = new Date(); start.setHours(12, 0, 0, 0);
+    return Array.from({ length: 7 }, (_, i) => new Date(start.getTime() + (planWeek * 7 + i) * DAY));
+}
+function dayName(d) {
+    const diff = Math.round((new Date(d).setHours(12, 0, 0, 0) - new Date().setHours(12, 0, 0, 0)) / DAY);
+    const date = d.toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
+    return diff === 0 ? "Today · " + date.replace(/^\w+,?\s*/, "") : diff === 1 ? "Tomorrow · " + date.replace(/^\w+,?\s*/, "") : date;
+}
+function planGet() { return docs.plan.get().days; }
+function planSet(days) { docs.plan.set({ days }); }
+
+function viewPlan() {
+    const days = planGet(), list = planDays();
+    const label = planWeek === 0 ? "This week" : planWeek === 1 ? "Next week" : list[0].toLocaleDateString(undefined, { month: "short", day: "numeric" }) + " – " + list[6].toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    let count = 0;
+    $app.innerHTML = "<main class='wrap'>" + backLink("Home") + "<h1>" + (FUN ? "Meal plan 📅" : "Meal plan") + "</h1>" +
+        "<div class='week-nav'><button class='icon-btn sm' data-act='planWeek' data-d='-1' aria-label='Earlier'" + (planWeek <= 0 ? " disabled" : "") + ">‹</button><b>" + esc(label) + "</b>" +
+        "<button class='icon-btn sm' data-act='planWeek' data-d='1' aria-label='Later'>›</button></div>" +
+        list.map(d => {
+            const k = dayKey(d);
+            const ids = (days[k] || []).filter(id => store.get(id));
+            count += ids.length;
+            return "<section class='section day'><h2>" + esc(dayName(d)) + "</h2>" +
+                (ids.length ? "<div class='sg-list'>" + ids.map((id, i) => {
+                    const r = store.get(id), img = safeUrl(r.image);
+                    return "<div class='sg' data-go='#/recipe/" + esc(id) + "' role='button' tabindex='0'><span class='sg-pic' " + (img ? "style=\"background-image:url('" + esc(img) + "')\"" : "") + ">" + (img ? "" : I.noPic) + "</span>" +
+                        "<span class='sg-t'>" + esc(r.title) + "</span><button class='shop-x' data-act='planDel' data-day='" + k + "' data-i='" + i + "' aria-label='Take off the plan'>✕</button></div>";
+                }).join("") + "</div>" : "") +
+                "<button class='btn small add-day' data-act='planAdd' data-day='" + k + "'>+ Add a recipe</button></section>";
+        }).join("") +
+        (count ? "<button class='btn solid wide' data-act='planShop' style='min-height:60px'>" + (FUN ? "🛒 " : "") + "Put these on my shopping list</button>" : "") +
+        "</main>";
+}
+
+function addToPlan(day, id) {
+    const days = Object.assign({}, planGet());
+    days[day] = (days[day] || []).concat(id);
+    planSet(days);
+}
+
+// A list to pick from, in a pop-up. Resolves with the chosen value, or null.
+function pickFrom(title, rows, searchable) {
+    return new Promise(resolve => {
+        const bg = document.createElement("div");
+        bg.className = "modal-bg";
+        bg.innerHTML = "<div class='modal pick' role='dialog' aria-modal='true'><h2>" + esc(title) + "</h2>" +
+            (searchable ? "<input class='in' id='pickQ' type='search' placeholder='Find a recipe' autocomplete='off'>" : "") +
+            "<div class='pick-list' id='pickList'></div><button class='btn wide' data-a='cancel'>Cancel</button></div>";
+        const listEl = bg.querySelector("#pickList");
+        const draw = q => {
+            const shown = rows.filter(r => !q || r.label.toLowerCase().includes(q.toLowerCase()));
+            listEl.innerHTML = shown.length ? shown.map(r => "<button class='pick-row' data-v='" + esc(r.value) + "'>" + esc(r.label) + "</button>").join("") : "<p class='meta'>Nothing here yet.</p>";
+        };
+        draw("");
+        if (searchable) bg.querySelector("#pickQ").addEventListener("input", e => draw(e.target.value));
+        bg.addEventListener("click", e => {
+            const v = e.target.closest("[data-v]");
+            if (!v && e.target !== bg && !e.target.closest("[data-a]")) return;
+            e.stopPropagation();
+            bg.remove();
+            resolve(v ? v.dataset.v : null);
+        });
+        document.body.appendChild(bg);
+    });
+}
+
+// ================= what can I make? =================
+const haveCache = {};
+function viewHave() {
+    $app.innerHTML = "<main class='wrap'>" + backLink("Home") + "<h1>" + (FUN ? "What can I make? 🥕" : "What can I make?") + "</h1>" +
+        "<p class='meta'>Type what you have in the fridge or cupboard, one thing at a time.</p>" +
+        "<form id='haveForm' class='add-line'><input class='in' id='haveIn' placeholder='Like chicken, rice, onion' autocomplete='off' enterkeyhint='done' aria-label='Something I have'>" +
+        "<button class='btn solid'>Add</button></form>" +
+        "<div id='haveChips'></div><div id='haveResults'></div></main>";
+    document.getElementById("haveForm").addEventListener("submit", e => {
+        e.preventDefault();
+        const inp = document.getElementById("haveIn");
+        const words = inp.value.split(/,| and /).map(x => x.trim().toLowerCase()).filter(Boolean);
+        if (!words.length) return;
+        inp.value = "";
+        docs.pantry.set({ have: docs.pantry.get().have.concat(words) });   // redraws through onChange
+    });
+    renderHave();
+}
+
+function renderHave() {
+    const chips = document.getElementById("haveChips"), out = document.getElementById("haveResults");
+    if (!chips) return;
+    const have = docs.pantry.get().have;
+    chips.innerHTML = have.length ? "<div class='chips wrap'>" + have.map((h, i) => "<button class='chip on have-chip' data-act='haveDel' data-i='" + i + "' aria-label='Remove " + esc(h) + "'>" + esc(h) + " ✕</button>").join("") +
+        "<button class='chip' data-act='haveClear'>Clear all</button></div>" : "";
+    if (!have.length) { out.innerHTML = "<div class='empty'><div class='em'>" + (FUN ? "🥕🧅🍗" : "") + "</div><p>Add a few things you have, and we'll find recipes that use them.</p></div>"; return; }
+    // her own recipes first
+    const mine = store.all().map(r => ({ r, m: matchRecipe(r.ingredients, have) })).filter(x => x.m.have > 0)
+        .sort((a, b) => (a.m.total - a.m.have) - (b.m.total - b.m.have) || b.m.have - a.m.have);
+    out.innerHTML = "<h3 class='sg-h'>" + (FUN ? "From my recipes 📖" : "From my recipes") + "</h3>" +
+        (mine.length ? "<div class='sg-list'>" + mine.slice(0, 30).map(({ r, m }) => {
+            const need = m.total - m.have;
+            return sgRow(r.title, r.image, "#/recipe/" + r.id, need ? "" : "✓", need ? "Need " + m.missing.slice(0, 4).join(", ") + (need > 4 ? " and " + (need - 4) + " more" : "") : "You have everything!");
+        }).join("") + "</div>" : "<p class='meta'>None of your saved recipes use these yet.</p>") +
+        "<h3 class='sg-h'>" + (FUN ? "New ideas 💡" : "New ideas") + "</h3><div id='haveIdeas'><div class='spinner small'></div></div>";
+    loadHaveIdeas(have);
+}
+
+// TheMealDB can look up recipes by one ingredient at a time, so ask for each and rank the
+// recipes by how many of her ingredients they use.
+async function loadHaveIdeas(have) {
+    const key = have.slice().sort().join("|");
+    let list = haveCache[key];
+    if (!list) {
+        const hits = {};
+        const res = await Promise.all(have.slice(0, 8).map(h => mealdb("filter.php?i=" + encodeURIComponent(h.replace(/\s+/g, "_"))).then(d => d.meals || []).catch(() => null)));
+        if (res.every(x => x === null)) list = null;
+        else {
+            res.forEach((meals, i) => (meals || []).forEach(m => {
+                const x = hits[m.idMeal] || (hits[m.idMeal] = { id: "meal-" + m.idMeal, title: m.strMeal, image: m.strMealThumb ? m.strMealThumb + "/preview" : "", href: "#/meal/" + m.idMeal, uses: [] });
+                x.uses.push(have[i]);
+            }));
+            list = Object.values(hits).sort((a, b) => b.uses.length - a.uses.length || a.title.localeCompare(b.title));
+            haveCache[key] = list;
+        }
+    }
+    const el = document.getElementById("haveIdeas");
+    if (!el || key !== docs.pantry.get().have.slice().sort().join("|")) return;
+    if (list === null) { el.innerHTML = "<p class='meta'>Couldn't load ideas. Check your internet.</p>"; return; }
+    el.innerHTML = list.length ? "<div class='sg-list'>" + list.slice(0, 40).map(m => sgRow(m.title, m.image, m.href, "", "Uses " + m.uses.join(", "))).join("") + "</div><p class='source'>Ideas from TheMealDB.</p>"
+        : "<p class='meta'>No ideas for those. Try simpler words, like “chicken” instead of “chicken thighs”.</p>";
+}
+
+// ================= photo of a recipe card =================
+// The words are read on the phone itself with Tesseract.js (free, open source, Apache 2.0). It
+// downloads its reading engine (about 3 MB) the first time, then the phone keeps it.
+const TESSERACT = "https://cdn.jsdelivr.net/npm/tesseract.js@7.0.0/dist/tesseract.esm.min.js";
+
+// Opens the camera (or the photo gallery) and reads the picture taken.
+function pickPhoto() {
+    const inp = document.createElement("input");
+    inp.type = "file"; inp.accept = "image/*";
+    inp.addEventListener("change", () => { const f = inp.files && inp.files[0]; if (f) readCard(f); });
+    inp.click();
+}
+
+async function readCard(file) {
+    const photo = URL.createObjectURL(file);
+    const mine = Symbol();
+    readCard.current = mine;
+    $app.innerHTML = "<main class='wrap center'><img class='card-photo' src='" + esc(photo) + "' alt=''>" +
+        "<h2>" + (FUN ? "Reading your card… 👓" : "Reading your card…") + "</h2>" +
+        "<div class='progress read'><div id='readProg' style='width:3%'></div></div><p class='meta' id='readMsg'>Getting ready</p>" +
+        "<button class='btn' data-act='cancelRead'>Cancel</button></main>";
+    let text = "";
+    try {
+        const canvas = await cardCanvas(file);
+        const T = (await import(TESSERACT)).default;
+        const worker = await T.createWorker("eng", 1, {
+            logger: m => {
+                if (readCard.current !== mine) return;
+                const bar = document.getElementById("readProg"), msg = document.getElementById("readMsg");
+                const loading = /load|initializ/i.test(m.status || "");
+                if (bar) bar.style.width = Math.round((loading ? 5 + 25 * (m.progress || 0) : 30 + 70 * (m.progress || 0))) + "%";
+                if (msg) msg.textContent = loading ? "Getting ready (only slow the first time)" : "Reading the words";
+            }
+        });
+        readCard.worker = worker;
+        const { data } = await worker.recognize(canvas);
+        text = data.text || "";
+        worker.terminate();
+    } catch (e) {
+        if (readCard.current !== mine) return;
+        console.warn("card read failed", e);
+        $app.innerHTML = "<main class='wrap'>" + backLink("Home") + "<div class='warn-box'>Couldn't read the card. Check your internet (it's needed the first time), then try again.</div></main>";
+        return;
+    }
+    if (readCard.current !== mine) return;
+    const lines = text.split("\n").map(l => l.replace(/[|_~=]+/g, " ").replace(/\s+/g, " ").trim()).filter(l => l.length > 1 && /[a-z0-9]/i.test(l));
+    if (!lines.length) {
+        $app.innerHTML = "<main class='wrap'>" + backLink("Home") + "<img class='card-photo' src='" + esc(photo) + "' alt=''>" +
+            "<div class='warn-box'>We couldn't make out any words. Try again in good light, with the card flat and filling the photo.</div>" +
+            "<button class='btn solid wide' data-act='scanAgain'>Take another photo</button></main>";
+        return;
+    }
+    const r = recipeFromText(lines.join("\n")) || { title: "My recipe", ingredients: [], steps: lines, notes: "" };
+    if (!r.ingredients.length && !r.steps.length) r.steps = lines;
+    draft = Object.assign(r, { photo });
+    go("#/add");
+}
+
+// The photo, shrunk to a size that reads well and turned grey with stronger contrast.
+async function cardCanvas(file) {
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = URL.createObjectURL(file); });
+    const k = Math.min(1, 2000 / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement("canvas");
+    c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+    const g = c.getContext("2d", { willReadFrequently: true });
+    g.drawImage(img, 0, 0, c.width, c.height);
+    const d = g.getImageData(0, 0, c.width, c.height), p = d.data;
+    let lo = 255, hi = 0;
+    const grey = new Uint8ClampedArray(p.length / 4);
+    for (let i = 0; i < grey.length; i++) { const v = 0.299 * p[i * 4] + 0.587 * p[i * 4 + 1] + 0.114 * p[i * 4 + 2]; grey[i] = v; }
+    // stretch between the 2% darkest and 2% lightest, so faded pencil gets darker
+    const hist = new Array(256).fill(0); grey.forEach(v => hist[v]++);
+    let acc = 0; for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc > grey.length * 0.02) { lo = v; break; } }
+    acc = 0; for (let v = 255; v >= 0; v--) { acc += hist[v]; if (acc > grey.length * 0.02) { hi = v; break; } }
+    const span = Math.max(1, hi - lo);
+    for (let i = 0; i < grey.length; i++) { const v = Math.max(0, Math.min(255, (grey[i] - lo) * 255 / span)); p[i * 4] = p[i * 4 + 1] = p[i * 4 + 2] = v; }
+    g.putImageData(d, 0, 0);
+    return c;
+}
+
 // ---------- settings ----------
 function viewSettings() {
     const sizes = [[1, "Normal"], [1.15, "Big"], [1.3, "Bigger"]];
@@ -576,6 +912,30 @@ function viewSettings() {
         "</div></section>" +
         (C.cloud && user && !C.onePerson ? "<section class='section'><h2>Signed in</h2><p class='meta'>" + esc(user.email || "") + "</p><button class='btn' data-act='signout'>Sign out</button></section>" : "") +
         "<p class='source'>" + esc(C.name) + " · " + store.all().length + " recipes</p></main>";
+}
+
+function editNote(id) {
+    const r = store.get(id);
+    if (!r) return;
+    const bg = document.createElement("div");
+    bg.className = "modal-bg";
+    bg.innerHTML = "<div class='modal' role='dialog' aria-modal='true'><h2>" + (FUN ? "My notes 📝" : "Notes") + "</h2>" +
+        "<textarea class='in' id='noteIn' style='min-height:160px' placeholder='Like: use less salt, or bake 5 minutes longer'>" + esc(r.notes) + "</textarea>" +
+        "<div class='row' style='margin-top:12px'><button class='btn' data-a='no'>Cancel</button><button class='btn solid' data-a='yes'>Save</button></div></div>";
+    bg.addEventListener("click", async e => {
+        const a = e.target.closest("[data-a]");
+        if (!a && e.target !== bg) return;
+        e.stopPropagation();
+        if (a && a.dataset.a === "yes") {
+            r.notes = document.getElementById("noteIn").value.trim();
+            await store.save(r);
+            toast(FUN ? "Note saved ✏️" : "Note saved");
+            viewRecipe(r.id);
+        }
+        bg.remove();
+    });
+    document.body.appendChild(bg);
+    setTimeout(() => { const t = document.getElementById("noteIn"); if (t) t.focus(); }, 50);
 }
 
 function shareRecipe(r) {
@@ -638,12 +998,6 @@ document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible" && cook) keepAwake();
 });
 
-function stepText() {
-    if (!cook) return "";
-    if (cook.idx < 0) return "Ingredients. " + cook.r.ingredients.join(". ");
-    return cook.r.steps[cook.idx] || "";
-}
-
 function renderStep() {
     if (!cook) return;
     const { r, idx } = cook;
@@ -653,7 +1007,7 @@ function renderStep() {
     const body = document.getElementById("cookBody");
     if (idx < 0) {
         body.innerHTML = "<div class='cook-ings'><h2>" + (FUN ? "Get these ready 🧺" : "Get these ready") + "</h2><ul class='ings'>" +
-            r.ingredients.map((x, i) => "<li data-cing='" + i + "' class='" + (cook.got.has(i) ? "got" : "") + "'><span class='box'>✓</span><span>" + esc(x) + "</span></li>").join("") + "</ul></div>";
+            ingLines(r).map((x, i) => "<li data-cing='" + i + "' class='" + (cook.got.has(i) ? "got" : "") + "'><span class='box'>✓</span><span>" + esc(x) + "</span></li>").join("") + "</ul></div>";
     } else {
         const step = r.steps[idx];
         const times = findDurations(step);
@@ -779,6 +1133,8 @@ document.addEventListener("click", async e => {
     if (cat) { browse.cat = cat.dataset.cat; browse.sub = ""; browse.q = ""; const s = document.getElementById("bSearch"); if (s) s.value = ""; return loadBrowse(); }
     const sub = t.closest("[data-sub]");
     if (sub) { browse.sub = sub.dataset.sub; browse.q = ""; const s = document.getElementById("bSearch"); if (s) s.value = ""; return loadBrowse(); }
+    const shopEl = t.closest("[data-shop]");
+    if (shopEl) return toggleShop(shopEl.dataset.shop);
     const ing = t.closest("[data-ing]");
     if (ing) return ing.classList.toggle("got");
     const cing = t.closest("[data-cing]");
@@ -876,6 +1232,70 @@ async function act(name, el) {
         case "stopTimer": return stopTimer();
         case "alarmOk": return stopAlarm();
         case "cookAgain": document.querySelectorAll(".done").forEach(x => x.remove()); return;
+        case "scaleBy": return scaleBy(el.dataset.id, +el.dataset.d);
+        case "star": {
+            const r = store.get(el.dataset.id);
+            if (!r) return;
+            const n = +el.dataset.n;
+            r.rating = r.rating === n ? 0 : n;
+            await store.save(r);
+            const box = document.getElementById("stars");
+            if (box) box.innerHTML = starsHtml(r);
+            if (FUN && r.rating === 5) { confetti({ count: 40, duration: 1400 }); toast("A five-star recipe! ⭐"); }
+            return;
+        }
+        case "note": return editNote(el.dataset.id);
+        case "shopAdd": { const r = getRecipe(el.dataset.id); if (r) addRecipeToShop(r, scaleOf[r.id]); return; }
+        case "shopDel": { const items = Object.assign({}, docs.shop.get().items); delete items[el.dataset.id]; setShop(items); return; }
+        case "shopClearDone": { const items = {}; shopItems().filter(it => !it.done).forEach(it => { items[it.id] = it; }); setShop(items); return; }
+        case "shopClearAll":
+            if (await ask("Clear the whole shopping list?", "Clear it", "Keep it")) setShop({});
+            return;
+        case "shopShare": {
+            const list = shopItems().filter(it => !it.done).sort((a, b) => a.at - b.at);
+            navigator.share({ title: "Shopping list", text: "Shopping list\n" + list.map(it => "• " + itemText(it)).join("\n") }).catch(() => {});
+            return;
+        }
+        case "planWeek": planWeek = Math.max(0, planWeek + +el.dataset.d); return viewPlan();
+        case "planAdd": {
+            const rows = store.all().sort((a, b) => (b.favorite - a.favorite) || a.title.localeCompare(b.title)).map(r => ({ value: r.id, label: (r.favorite ? "♥ " : "") + r.title }));
+            if (!rows.length) return toast("Save a recipe first, then you can plan it.");
+            const id = await pickFrom("Pick a recipe", rows, rows.length > 6);
+            if (id) { addToPlan(el.dataset.day, id); viewPlan(); }
+            return;
+        }
+        case "planDel": {
+            const days = Object.assign({}, planGet()), k = el.dataset.day;
+            const live = (days[k] || []).filter(id => store.get(id));
+            live.splice(+el.dataset.i, 1);
+            days[k] = live;
+            planSet(days);
+            return viewPlan();
+        }
+        case "planPick": {
+            const r = store.get(el.dataset.id);
+            if (!r) return;
+            const start = new Date(); start.setHours(12, 0, 0, 0);
+            const rows = Array.from({ length: 14 }, (_, i) => new Date(start.getTime() + i * DAY)).map(d => ({ value: dayKey(d), label: dayName(d) }));
+            const day = await pickFrom("Which day?", rows);
+            if (!day) return;
+            addToPlan(day, r.id);
+            toast((FUN ? "📅 " : "") + "Added to " + rows.find(x => x.value === day).label.split(" · ")[0], "Open plan", () => { planWeek = 0; go("#/plan"); });
+            return;
+        }
+        case "planShop": {
+            const days = planGet(), today = dayKey(new Date());
+            const recipes = planDays().map(dayKey).filter(k => k >= today).flatMap(k => days[k] || []).map(id => store.get(id)).filter(Boolean);
+            if (!recipes.length) return toast("Nothing planned from today on.");
+            recipes.forEach(r => addRecipeToShop(r, 1, true));
+            if (FUN) confetti({ count: 50, duration: 1500 });
+            toast((FUN ? "🛒 " : "") + "Added " + recipes.length + " recipe" + (recipes.length === 1 ? "" : "s") + " to your shopping list", "Open list", () => go("#/shop"));
+            return;
+        }
+        case "haveDel": { const have = docs.pantry.get().have.slice(); have.splice(+el.dataset.i, 1); docs.pantry.set({ have }); return; }
+        case "haveClear": docs.pantry.set({ have: [] }); return;
+        case "scan": case "scanAgain": return pickPhoto();
+        case "cancelRead": readCard.current = null; if (readCard.worker) readCard.worker.terminate(); return go("#/");
     }
 }
 
@@ -897,8 +1317,14 @@ function takeShared() {
     return shared;
 }
 
-function startWith(s) {
+function startWith(s, d) {
     store = s;
+    if (docs) Object.values(docs).forEach(x => x.close());
+    docs = d || { shop: new LocalDoc(C.storageKey + ".shop", cleanShop), plan: new LocalDoc(C.storageKey + ".plan", cleanPlan), pantry: new LocalDoc(C.storageKey + ".pantry", cleanPantry) };
+    // a change from another phone (or the server's copy arriving) shows straight away
+    docs.shop.onChange(() => { if (/^#\/shop/.test(location.hash)) renderShop(); });
+    docs.plan.onChange(() => { if (/^#\/plan/.test(location.hash) && !document.querySelector(".modal-bg")) viewPlan(); });
+    docs.pantry.onChange(() => { if (/^#\/have/.test(location.hash)) renderHave(); });
     store.onChange(() => { if (/^#?\/?$/.test(location.hash)) renderList(); });
     store.onError = msg => toast(msg);
     const shared = takeShared();
@@ -973,7 +1399,7 @@ async function boot() {
         if (!u) return viewSignIn();
         const cs = new cloud.CloudStore(u.uid);
         uploadPhoneRecipes(cs);
-        startWith(cs);
+        startWith(cs, { shop: new cloud.CloudDoc(u.uid, "shop", cleanShop), plan: new cloud.CloudDoc(u.uid, "plan", cleanPlan), pantry: new cloud.CloudDoc(u.uid, "pantry", cleanPantry) });
     });
 }
 

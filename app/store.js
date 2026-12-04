@@ -23,6 +23,7 @@ export function normalize(r) {
         servings: String(r.servings || ""),
         totalTime: String(r.totalTime || ""),
         favorite: !!r.favorite,
+        rating: Math.max(0, Math.min(5, Math.round(Number(r.rating) || 0))),
         createdAt: Number(r.createdAt) || Date.now(),
         updatedAt: Number(r.updatedAt) || Date.now(),
         lastCooked: Number(r.lastCooked) || 0
@@ -67,4 +68,21 @@ export class LocalStore {
         this.persist();
         this.emit();
     }
+}
+
+// One small piece of data that isn't a recipe (the shopping list, the meal plan, what's in the
+// cupboard), kept on the phone. cloud.js's CloudDoc also saves it to the account.
+export class LocalDoc {
+    constructor(key, clean) {
+        this.key = key;
+        this.clean = clean;
+        this.listeners = new Set();
+        try { this.value = clean(JSON.parse(localStorage.getItem(key) || "null")); } catch (e) { this.value = clean(null); }
+    }
+    get() { return this.value; }
+    set(v) { this.value = this.clean(v); this.persist(); this.emit(); }
+    persist() { try { localStorage.setItem(this.key, JSON.stringify(this.value)); } catch (e) { /* full */ } }
+    onChange(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
+    emit() { this.listeners.forEach(fn => { try { fn(); } catch (e) { console.error(e); } }); }
+    close() {}
 }

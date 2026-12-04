@@ -210,3 +210,36 @@ test("Jokes split into a question and an answer", async () => {
     const list = JSON.parse(fs.readFileSync(new URL("../app/jokes.json", import.meta.url), "utf8"));
     assert.ok(list.length > 300 && list.every(j => j.length === 2 && j[0] && j[1]));
 });
+
+// ---------- shopping list, serving scaler, what can I make (app/kitchen.js) ----------
+import { parseAmount, scaleLine, addToList, itemText, matchRecipe } from "../app/kitchen.js";
+
+test("reads amounts and units", () => {
+    const a = parseAmount("1 1/2 cups flour, sifted");
+    assert.equal(a.qty, 1.5); assert.equal(a.unit, "cup"); assert.equal(a.rest, "flour, sifted");
+    assert.equal(parseAmount("1 (14 oz) can diced tomatoes").unit, "can");
+    assert.equal(parseAmount("2 Tbsp oil").unit, "tbsp");
+    assert.equal(parseAmount("Salt to taste").qty, null);
+});
+
+test("scales ingredient lines", () => {
+    assert.equal(scaleLine("1 1/2 cups flour", 2), "3 cups flour");
+    assert.equal(scaleLine("1 onion", 2), "2 onions");
+    assert.equal(scaleLine("2 large onions, chopped", 0.5), "1 large onion, chopped");
+    assert.equal(scaleLine("2 eggs", 1.1), "2 eggs");
+    assert.equal(scaleLine("3 tbsp sugar", 0.5), "1½ tbsp sugar");
+    assert.equal(scaleLine("Salt and pepper to taste", 3), "Salt and pepper to taste");
+});
+
+test("shopping list combines the same ingredient", () => {
+    let items = addToList({}, ["2 onions", "1 cup milk", "1 tbsp butter"], "A", 1);
+    items = addToList(items, ["1 onion, diced", "1/2 cup milk", "2 tsp butter"], "B", 1);
+    const texts = Object.values(items).map(itemText);
+    assert.deepEqual(texts, ["3 onions", "1½ cups milk", "1⅔ tablespoons butter"]);
+    assert.deepEqual(Object.values(items)[0].from, ["A", "B"]);
+});
+
+test("what can I make matches what she has", () => {
+    const m = matchRecipe(["1 lb chicken", "1 cup rice", "1 tsp salt", "2 eggs"], ["chicken", "rice"]);
+    assert.equal(m.have, 2); assert.equal(m.total, 3); assert.deepEqual(m.missing, ["eggs"]);
+});

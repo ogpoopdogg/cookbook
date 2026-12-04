@@ -30,6 +30,20 @@ loading `app/app.js`. `fun: true` turns on Mel's avatar, confetti, emoji and the
   - **Timers:** a step that mentions a time ("bake 25 minutes") gets a **Start 25 min timer** button.
     It rings and vibrates when it's done.
 - **Favorites** (♥), **text size** (Normal / Big / Bigger) and **share** a recipe as text.
+- **Photo of a recipe card.** Take a photo (or pick one) and the words are read on the phone with
+  [Tesseract.js](https://github.com/naptha/tesseract.js) (free, open source, Apache 2.0, loaded from jsDelivr;
+  about 3 MB the first time). The text lands in the **Check it over** form next to the photo. Tesseract is made
+  for printed text, so neat handwriting reads fairly well and joined-up cursive often needs fixing by hand.
+- **Make more or less.** The − / + next to Ingredients changes every amount ("Makes 8 servings", or
+  Half / Double when a recipe doesn't say how many it makes). Cooking mode and the shopping list use the new amounts.
+- **Shopping list.** **Add to list** on any recipe adds its ingredients, combining ones already on the
+  list ("2 onions" + "1 onion" = "3 onions", "1 cup" + "½ cup" milk = "1½ cups"). Tap to tick off, add things
+  by hand, share the list as text.
+- **Meal plan.** A week at a time; **Plan it** on a recipe, or **+ Add a recipe** on a day.
+  **Put these on my shopping list** adds everything planned from today on.
+- **What can I make?** Type what you have; your saved recipes that use it come first (with what's missing),
+  then ideas from TheMealDB ranked by how many of your ingredients they use.
+- **Star ratings** and **notes** on saved recipes.
 
 ## Getting recipes from other websites (the tradeoff)
 
@@ -90,7 +104,7 @@ and political jokes filtered out); both are free with no key. Jokes she has seen
 ## Database rule (required once, both versions)
 
 Both versions use the E&C Firebase project (`eandccourier-36fcc`) and its existing sign-in accounts.
-Each person's recipes are stored at `cookbook/users/<uid>/recipes/<recipe id>`. Every change saves automatically. A copy stays on the phone so it opens instantly and works without signal. Until the rule below is
+Each person's recipes are stored at `cookbook/users/<uid>/recipes/<recipe id>`. Their shopping list, meal plan and "What can I make?" list are at `cookbook/users/<uid>/shop`, `/plan` and `/pantry` (the same rule covers them). Every change saves automatically. A copy stays on the phone so it opens instantly and works without signal. Until the rule below is
 published, recipes stay on that phone only, and the app says so. Recipes saved on a phone before signing in are sent up on the first sign-in.
 
 In the Firebase console: **Realtime Database > Rules**. Add this inside the top-level `"rules"` object,
@@ -115,6 +129,7 @@ another E&C app on the same phone is signed in here automatically, because they 
 - `index.html`, `manifest.webmanifest`, `sw.js`, icons: the plain Cookbook
 - `melissa/`: Melissa's Recipes (page, manifest, `sw.js`, icons, `avatar.png` cut from her Bitmoji)
 - `app/app.js`: screens and cooking mode · `app/parse.js`: reading recipes · `app/fetcher.js`: getting web pages
+- `app/kitchen.js`: amounts, scaling, combining the shopping list, matching ingredients
 - `app/store.js`: recipes on the phone · `app/cloud.js`: sign-in and Firebase sync (plain version only)
 - `app/fun.js`: confetti, waving, sounds · `sw-core.js`: offline support for both versions
 - `firebase-config.js`: copy of the one in the `ogpoopdogg.github.io` repo
