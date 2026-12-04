@@ -1,0 +1,312 @@
+// Turning web pages, pasted text and TheMealDB meals into our recipe shape.
+// No browser-only APIs here, so the same file runs in the app and in the Node tests.
+//
+// A recipe: { id, title, ingredients: [string], steps: [string], notes, image, source, servings,
+//             totalTime, favorite, createdAt, updatedAt }
+
+const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", deg: "°", frac12: "½", frac14: "¼", frac34: "¾", ndash: "–", mdash: "—", rsquo: "’", lsquo: "‘", rdquo: "”", ldquo: "“", hellip: "…", eacute: "é", egrave: "è", ntilde: "ñ", reg: "®", trade: "™", copy: "©" };
+
+export function decodeEntities(s) {
+    return String(s).replace(/&(#x[0-9a-f]+|#\d+|[a-z0-9]+);/gi, function (m, code) {
+        if (code[0] === "#") {
+            const n = code[1] === "x" || code[1] === "X" ? parseInt(code.slice(2), 16) : parseInt(code.slice(1), 10);
+            return Number.isFinite(n) && n > 0 && n < 0x110000 ? String.fromCodePoint(n) : m;
+        }
+        const v = ENTITIES[code.toLowerCase()];
+        return v === undefined ? m : v;
+    });
+}
+
+// Plain text from a bit of HTML: tags out, entities decoded, spaces tidied.
+export function cleanText(s) {
+    if (s == null) return "";
+    let t = String(s)
+        .replace(/<br\s*\/?>/gi, "\n")
+        .replace(/<\/(p|li|div|h\d)>/gi, "\n")
+        .replace(/<[^>]*>/g, "");
+    t = decodeEntities(decodeEntities(t)); // some sites encode twice (&amp;frac12;)
+    return t.replace(/[ \t\u00a0]+/g, " ").replace(/\s*\n\s*/g, "\n").trim();
+}
+
+function oneLine(s) {
+    return cleanText(s).replace(/\s*\n\s*/g, " ").trim();
+}
+
+function asArray(v) {
+    if (v == null) return [];
+    return Array.isArray(v) ? v : [v];
+}
+
+function hasType(node, type) {
+    if (!node || typeof node !== "object") return false;
+    return asArray(node["@type"]).some(function (t) { return String(t).toLowerCase() === type.toLowerCase() || String(t).toLowerCase().endsWith("/" + type.toLowerCase()); });
+}
+
+// Every object in a JSON-LD blob, following @graph, arrays and nested values.
+function walk(node, out, depth) {
+    if (depth > 12 || node == null || typeof node !== "object") return;
+    if (Array.isArray(node)) { node.forEach(function (n) { walk(n, out, depth + 1); }); return; }
+    out.push(node);
+    Object.keys(node).forEach(function (k) {
+        const v = node[k];
+        if (v && typeof v === "object") walk(v, out, depth + 1);
+    });
+}
+
+// The JSON-LD script blocks in a page's HTML.
+export function jsonLdBlocks(html) {
+    const blocks = [];
+    const re = /<script[^>]*type\s*=\s*["']?application\/ld\+json["']?[^>]*>([\s\S]*?)<\/script>/gi;
+    let m;
+    while ((m = re.exec(html))) {
+        let raw = m[1].trim().replace(/^<!\[CDATA\[|\]\]>$/g, "").replace(/^\/\*[\s\S]*?\*\//, "");
+        try { blocks.push(JSON.parse(raw)); continue; } catch (e) { /* try a gentler parse */ }
+        try { blocks.push(JSON.parse(raw.replace(/[\u0000-\u001f]+/g, " "))); } catch (e) { /* skip a broken block */ }
+    }
+    return blocks;
+}
+
+export function findRecipeNode(html) {
+    const nodes = [];
+    jsonLdBlocks(html).forEach(function (b) { walk(b, nodes, 0); });
+    return nodes.find(function (n) { return hasType(n, "Recipe"); }) || null;
+}
+
+// recipeInstructions can be a string, a list of strings, HowToStep objects, or HowToSection objects
+// holding steps. Section names become their own line ("For the sauce:").
+export function instructionSteps(v) {
+    const steps = [];
+    function add(item) {
+        if (item == null) return;
+        if (typeof item === "string") {
+            splitSteps(cleanText(item)).forEach(function (s) { steps.push(s); });
+            return;
+        }
+        if (Array.isArray(item)) { item.forEach(add); return; }
+        if (typeof item === "object") {
+            if (hasType(item, "HowToSection") || (item.itemListElement && !item.text)) {
+                const name = oneLine(item.name || "");
+                if (name) steps.push(name.replace(/:?$/, ":"));
+                add(item.itemListElement);
+                return;
+            }
+            const text = item.text || item.description || item.name;
+            if (text) add(String(text));
+            else if (item.itemListElement) add(item.itemListElement);
+        }
+    }
+    add(v);
+    return steps.filter(Boolean);
+}
+
+// One block of instruction text into steps: by line, or by numbers ("1. ... 2. ..."),
+// or by sentences when a site crammed it all into one paragraph.
+export function splitSteps(text) {
+    let t = String(text || "").replace(/\r/g, "").trim();
+    if (!t) return [];
+    let parts = t.split(/\n+/).map(function (s) { return s.trim(); }).filter(Boolean);
+    if (parts.length === 1) {
+        const numbered = t.split(/\s*(?:^|\s)(?:step\s*)?\d{1,2}[.)]\s+(?=[A-Z])/i).map(function (s) { return s.trim(); }).filter(Boolean);
+        if (numbered.length > 1) parts = numbered;
+    }
+    if (parts.length === 1 && t.length > 260) {
+        const sentences = t.match(/[^.!?]+(?:[.!?]+(?=\s|$)|$)/g) || [t];
+        parts = [];
+        let cur = "";
+        sentences.forEach(function (s) {
+            s = s.trim();
+            if (!s) return;
+            if (cur && (cur + " " + s).length > 180) { parts.push(cur); cur = s; }
+            else cur = cur ? cur + " " + s : s;
+        });
+        if (cur) parts.push(cur);
+    }
+    return parts
+        .map(function (s) { return s.replace(/^(?:step\s*)?\d{1,2}[.):]\s*/i, "").replace(/^[-•*▢☐]\s*/, "").trim(); })
+        .filter(function (s) { return s && !/^step\s*\d+$/i.test(s); });
+}
+
+// ISO 8601 durations like PT1H30M into "1 hr 30 min".
+export function isoDuration(v) {
+    const m = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:[\d.]+S)?)?$/i.exec(String(v || "").trim());
+    if (!m) return "";
+    let mins = (parseInt(m[1] || 0, 10) * 24 + parseInt(m[2] || 0, 10)) * 60 + parseInt(m[3] || 0, 10);
+    if (!mins) return "";
+    const h = Math.floor(mins / 60), mm = mins % 60;
+    return [h ? h + " hr" : "", mm ? mm + " min" : ""].filter(Boolean).join(" ");
+}
+
+function imageUrl(v) {
+    for (const item of asArray(v)) {
+        if (typeof item === "string" && item) return item;
+        if (item && typeof item === "object") {
+            const u = item.url || item.contentUrl || item["@id"];
+            if (typeof u === "string" && /^https?:/.test(u)) return u;
+        }
+    }
+    return "";
+}
+
+function yieldText(v) {
+    const list = asArray(v).map(function (x) { return oneLine(x); }).filter(Boolean);
+    if (!list.length) return "";
+    const words = list.find(function (x) { return /\D/.test(x); });
+    return words || list[0] + " servings";
+}
+
+export function recipeFromNode(node, sourceUrl) {
+    if (!node) return null;
+    const title = oneLine(node.name || node.headline || "");
+    const ingredients = asArray(node.recipeIngredient || node.ingredients).map(oneLine).filter(Boolean);
+    const steps = instructionSteps(node.recipeInstructions);
+    if (!title && !ingredients.length && !steps.length) return null;
+    return {
+        title: title || "Saved recipe",
+        ingredients,
+        steps,
+        notes: "",
+        image: imageUrl(node.image),
+        source: sourceUrl || "",
+        servings: yieldText(node.recipeYield),
+        totalTime: isoDuration(node.totalTime) || isoDuration(node.cookTime)
+    };
+}
+
+// The best recipe we can find in a page's HTML: JSON-LD first, then the page's own title and
+// its ingredient and instruction lists as a last try.
+export function recipeFromHtml(html, sourceUrl) {
+    const fromLd = recipeFromNode(findRecipeNode(html), sourceUrl);
+    if (fromLd && (fromLd.ingredients.length || fromLd.steps.length)) return fromLd;
+    const micro = recipeFromMicrodata(html, sourceUrl);
+    if (micro) return micro;
+    return null;
+}
+
+// Older sites mark recipes up with itemprop attributes instead of JSON-LD.
+function recipeFromMicrodata(html, sourceUrl) {
+    if (!/itemprop\s*=\s*["']?(recipeIngredient|ingredients)/i.test(html)) return null;
+    function all(prop) {
+        const re = new RegExp("<([a-z0-9]+)[^>]*itemprop\\s*=\\s*[\"']?" + prop + "[\"']?[^>]*>([\\s\\S]*?)</\\1>", "gi");
+        const out = [];
+        let m;
+        while ((m = re.exec(html))) out.push(m[2]);
+        return out;
+    }
+    const title = oneLine((all("name")[0]) || (/<title>([\s\S]*?)<\/title>/i.exec(html) || [])[1] || "");
+    const ingredients = all("recipeIngredient").concat(all("ingredients")).map(oneLine).filter(Boolean);
+    const steps = [];
+    all("recipeInstructions").forEach(function (block) { splitSteps(cleanText(block)).forEach(function (s) { steps.push(s); }); });
+    if (!ingredients.length && !steps.length) return null;
+    return { title: title || "Saved recipe", ingredients, steps, notes: "", image: "", source: sourceUrl || "", servings: "", totalTime: "" };
+}
+
+// The first web link in some shared or pasted text.
+export function findUrl(text) {
+    const m = /https?:\/\/[^\s<>"'”’)]+/i.exec(String(text || ""));
+    return m ? m[0].replace(/[.,;!?]+$/, "") : "";
+}
+
+// Recipe text pasted or typed in one go. Finds the title, an "Ingredients" part and a
+// "Directions/Instructions/Method/Steps" part. Without headings, short lines that start with an
+// amount count as ingredients and the rest as steps.
+export function recipeFromText(text) {
+    const lines = String(text || "").replace(/\r/g, "").split("\n").map(function (s) { return s.trim(); });
+    const nonEmpty = lines.filter(Boolean);
+    if (!nonEmpty.length) return null;
+    const ING = /^(ingredients?|what you(?:'|’)ll need|you will need)\s*:?$/i;
+    const DIR = /^(directions?|instructions?|method|steps|preparation|how to make it)\s*:?$/i;
+    const NOTE = /^(notes?|tips?)\s*:?$/i;
+    let title = "", section = "", ingredients = [], steps = [], notes = [], loose = [];
+    nonEmpty.forEach(function (line, i) {
+        if (ING.test(line)) { section = "ing"; return; }
+        if (DIR.test(line)) { section = "dir"; return; }
+        if (NOTE.test(line)) { section = "note"; return; }
+        if (!title && !section && i === 0) { title = line.replace(/^#+\s*/, ""); return; }
+        const clean = line.replace(/^[-•*▢☐]\s*/, "");
+        if (section === "ing") ingredients.push(clean);
+        else if (section === "dir") splitSteps(clean).forEach(function (s) { steps.push(s); });
+        else if (section === "note") notes.push(clean);
+        else loose.push(clean);
+    });
+    if (!ingredients.length && !steps.length) {
+        const AMOUNT = /^([\d½¼¾⅓⅔⅛]|a\s|an\s|one\s|two\s|three\s|pinch|dash|salt|pepper)/i;
+        loose.forEach(function (l) {
+            if (l.length <= 60 && AMOUNT.test(l) && !/[.!?]$/.test(l)) ingredients.push(l);
+            else splitSteps(l).forEach(function (s) { steps.push(s); });
+        });
+    } else if (loose.length) {
+        notes = loose.concat(notes);
+    }
+    return { title: title || "My recipe", ingredients, steps, notes: notes.join("\n"), image: "", source: "", servings: "", totalTime: "" };
+}
+
+// A TheMealDB meal (strMeal, strInstructions, strIngredient1..20, strMeasure1..20).
+export function recipeFromMeal(meal) {
+    if (!meal) return null;
+    const ingredients = [];
+    for (let i = 1; i <= 20; i++) {
+        const ing = (meal["strIngredient" + i] || "").trim();
+        const mea = (meal["strMeasure" + i] || "").trim();
+        if (ing) ingredients.push((mea ? mea + " " : "") + ing);
+    }
+    return {
+        title: (meal.strMeal || "Recipe").trim(),
+        ingredients,
+        steps: splitSteps(meal.strInstructions || ""),
+        notes: "",
+        image: meal.strMealThumb || "",
+        source: meal.strSource || ("https://www.themealdb.com/meal/" + meal.idMeal),
+        servings: "",
+        totalTime: ""
+    };
+}
+
+// Times mentioned in a step, for a "start timer" button: "bake 25 to 30 minutes" → 25 min.
+export function findDurations(step) {
+    const out = [];
+    const re = /(\d+(?:\.\d+)?|an?|one|two|three|four|five|ten|fifteen|twenty|thirty|forty|forty-five|sixty|half an?)\s*(?:(?:-|–|to|or)\s*\d+(?:\.\d+)?\s*)?(hours?|hrs?|minutes?|mins?|seconds?|secs?)\b/gi;
+    const WORDS = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, ten: 10, fifteen: 15, twenty: 20, thirty: 30, forty: 40, "forty-five": 45, sixty: 60, "half a": 0.5, "half an": 0.5 };
+    let m;
+    while ((m = re.exec(String(step || "")))) {
+        const nWord = m[1].toLowerCase();
+        const n = WORDS[nWord] !== undefined ? WORDS[nWord] : parseFloat(nWord);
+        if (!n) continue;
+        const unit = m[2].toLowerCase();
+        const secs = /^h/.test(unit) ? n * 3600 : /^m/.test(unit) ? n * 60 : n;
+        if (secs >= 10 && secs <= 24 * 3600 && !out.some(function (d) { return d.seconds === secs; })) {
+            out.push({ seconds: Math.round(secs), label: m[0].trim() });
+        }
+    }
+    return out.slice(0, 3);
+}
+
+// A spoken timer request: "set timer for 10 minutes", "timer 1 hour 30 minutes", "set a timer five minutes".
+export function spokenTimer(said) {
+    const s = String(said || "").toLowerCase();
+    if (!/timer/.test(s)) return 0;
+    const NUM = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, fifteen: 15, twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60 };
+    let total = 0;
+    const re = /(\d+|[a-z]+)\s*(hours?|minutes?|mins?|seconds?)/g;
+    let m;
+    while ((m = re.exec(s))) {
+        const n = /^\d+$/.test(m[1]) ? parseInt(m[1], 10) : NUM[m[1]];
+        if (!n) continue;
+        total += /^h/.test(m[2]) ? n * 3600 : /^m/.test(m[2]) ? n * 60 : n;
+    }
+    if (/half an hour/.test(s)) total += 1800;
+    return total;
+}
+
+// What a spoken phrase asks cooking mode to do.
+export function voiceCommand(said) {
+    const s = String(said || "").toLowerCase().trim();
+    if (!s) return null;
+    const t = spokenTimer(s);
+    if (t) return { cmd: "timer", seconds: t };
+    if (/\b(stop|cancel|clear)\b.*\b(timer|alarm)\b|\b(timer|alarm)\b.*\b(stop|off|cancel)\b/.test(s)) return { cmd: "stoptimer" };
+    if (/\b(next|forward|continue|done|okay next)\b/.test(s)) return { cmd: "next" };
+    if (/\b(back|previous|go back|last one|before)\b/.test(s)) return { cmd: "back" };
+    if (/\b(repeat|read|say it again|again|what)\b/.test(s)) return { cmd: "read" };
+    if (/\b(ingredients?)\b/.test(s)) return { cmd: "ingredients" };
+    return null;
+}

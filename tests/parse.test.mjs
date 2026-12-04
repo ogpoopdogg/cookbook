@@ -1,0 +1,123 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+    recipeFromHtml, instructionSteps, splitSteps, isoDuration, recipeFromText, recipeFromMeal,
+    findUrl, findDurations, spokenTimer, voiceCommand, cleanText
+} from "../app/parse.js";
+
+const page = ld => `<html><head><title>x</title><script type="application/ld+json">${JSON.stringify(ld)}</script></head><body>${"x".repeat(300)}</body></html>`;
+
+test("reads a recipe from JSON-LD inside @graph, with sections and HTML entities", () => {
+    const html = page({
+        "@context": "https://schema.org",
+        "@graph": [
+            { "@type": "WebPage", name: "Page" },
+            {
+                "@type": ["Recipe"], name: "Mom&#39;s Apple Pie",
+                image: [{ "@type": "ImageObject", url: "https://e.com/pie.jpg" }],
+                recipeYield: ["8", "8 slices"], totalTime: "PT1H15M",
+                recipeIngredient: ["2 &frac12; cups flour", " 1 cup <b>sugar</b> "],
+                recipeInstructions: [
+                    { "@type": "HowToSection", name: "Crust", itemListElement: [{ "@type": "HowToStep", text: "Mix flour." }, { "@type": "HowToStep", text: "Roll it out." }] },
+                    { "@type": "HowToStep", text: "Bake 45 minutes." }
+                ]
+            }
+        ]
+    });
+    const r = recipeFromHtml(html, "https://e.com/pie");
+    assert.equal(r.title, "Mom's Apple Pie");
+    assert.deepEqual(r.ingredients, ["2 ½ cups flour", "1 cup sugar"]);
+    assert.deepEqual(r.steps, ["Crust:", "Mix flour.", "Roll it out.", "Bake 45 minutes."]);
+    assert.equal(r.image, "https://e.com/pie.jpg");
+    assert.equal(r.servings, "8 slices");
+    assert.equal(r.totalTime, "1 hr 15 min");
+    assert.equal(r.source, "https://e.com/pie");
+});
+
+test("instructions as one string get split into steps", () => {
+    assert.deepEqual(instructionSteps("1. Heat oven. 2. Mix it. 3. Bake."), ["Heat oven.", "Mix it.", "Bake."]);
+    assert.deepEqual(instructionSteps("Heat oven.\n\nMix it.\nBake."), ["Heat oven.", "Mix it.", "Bake."]);
+    assert.deepEqual(instructionSteps(["Step 1", "Heat oven."]), ["Heat oven."]);
+});
+
+test("a long paragraph is broken into readable steps", () => {
+    const para = "Preheat the oven to 350 degrees and grease a large pan well. ".repeat(3) + "Mix the dry ingredients in a bowl until combined. Add eggs and milk and stir. Pour into the pan and bake until golden.";
+    const steps = splitSteps(para);
+    assert.ok(steps.length >= 2);
+    steps.forEach(s => assert.ok(s.length <= 260));
+});
+
+test("microdata pages work when there's no JSON-LD", () => {
+    const html = `<h1 itemprop="name">Soup</h1><li itemprop="recipeIngredient">1 onion</li><li itemprop="recipeIngredient">2 cups broth</li><div itemprop="recipeInstructions"><p>Chop onion.</p><p>Simmer.</p></div>`;
+    const r = recipeFromHtml(html, "https://x.com");
+    assert.equal(r.title, "Soup");
+    assert.deepEqual(r.ingredients, ["1 onion", "2 cups broth"]);
+    assert.deepEqual(r.steps, ["Chop onion.", "Simmer."]);
+});
+
+test("pages without a recipe give null", () => {
+    assert.equal(recipeFromHtml("<html><body>hello</body></html>", ""), null);
+    assert.equal(recipeFromHtml(page({ "@type": "Article", name: "News" }), ""), null);
+});
+
+test("broken JSON-LD blocks are skipped, not fatal", () => {
+    const html = `<script type="application/ld+json">{oops</script>` + page({ "@type": "Recipe", name: "Tea", recipeIngredient: ["tea"], recipeInstructions: "Steep." });
+    assert.equal(recipeFromHtml(html, "").title, "Tea");
+});
+
+test("ISO durations", () => {
+    assert.equal(isoDuration("PT30M"), "30 min");
+    assert.equal(isoDuration("PT2H"), "2 hr");
+    assert.equal(isoDuration("P0DT1H5M"), "1 hr 5 min");
+    assert.equal(isoDuration("garbage"), "");
+});
+
+test("pasted recipe text with headings", () => {
+    const r = recipeFromText("Grandma's Cookies\n\nIngredients:\n- 1 cup butter\n- 2 eggs\n\nDirections\n1. Cream butter.\n2. Add eggs.\n\nNotes\nFreeze well.");
+    assert.equal(r.title, "Grandma's Cookies");
+    assert.deepEqual(r.ingredients, ["1 cup butter", "2 eggs"]);
+    assert.deepEqual(r.steps, ["Cream butter.", "Add eggs."]);
+    assert.equal(r.notes, "Freeze well.");
+});
+
+test("pasted recipe text without headings guesses ingredients by amounts", () => {
+    const r = recipeFromText("Pancakes\n1 cup flour\n2 eggs\n½ cup milk\nWhisk everything together until smooth.\nCook on a hot pan until bubbles form.");
+    assert.deepEqual(r.ingredients, ["1 cup flour", "2 eggs", "½ cup milk"]);
+    assert.equal(r.steps.length, 2);
+});
+
+test("TheMealDB meals", () => {
+    const r = recipeFromMeal({ idMeal: "1", strMeal: "Stew", strInstructions: "Brown beef.\r\nAdd water.", strMealThumb: "https://t/x.jpg", strIngredient1: "Beef", strMeasure1: "1 lb", strIngredient2: "Salt", strMeasure2: " ", strIngredient3: "" });
+    assert.deepEqual(r.ingredients, ["1 lb Beef", "Salt"]);
+    assert.deepEqual(r.steps, ["Brown beef.", "Add water."]);
+    assert.equal(r.source, "https://www.themealdb.com/meal/1");
+});
+
+test("finds the link in shared text", () => {
+    assert.equal(findUrl("Check this out! https://www.allrecipes.com/recipe/123/pie/."), "https://www.allrecipes.com/recipe/123/pie/");
+    assert.equal(findUrl("no link here"), "");
+});
+
+test("finds times in steps for timer buttons", () => {
+    assert.deepEqual(findDurations("Bake for 25 to 30 minutes.").map(d => d.seconds), [1500]);
+    assert.deepEqual(findDurations("Simmer 1 hour, then rest 10 mins").map(d => d.seconds), [3600, 600]);
+    assert.deepEqual(findDurations("Cook for a minute").map(d => d.seconds), [60]);
+    assert.deepEqual(findDurations("Add 2 cups flour"), []);
+});
+
+test("voice commands", () => {
+    assert.equal(spokenTimer("set a timer for 10 minutes"), 600);
+    assert.equal(spokenTimer("timer one hour thirty minutes"), 5400);
+    assert.equal(spokenTimer("set timer five minutes"), 300);
+    assert.deepEqual(voiceCommand("next please"), { cmd: "next" });
+    assert.deepEqual(voiceCommand("Next page"), { cmd: "next" });
+    assert.deepEqual(voiceCommand("go back"), { cmd: "back" });
+    assert.deepEqual(voiceCommand("repeat that"), { cmd: "read" });
+    assert.deepEqual(voiceCommand("stop the timer"), { cmd: "stoptimer" });
+    assert.deepEqual(voiceCommand("set timer for 3 minutes"), { cmd: "timer", seconds: 180 });
+    assert.equal(voiceCommand("hello there"), null);
+});
+
+test("cleanText handles double-encoded entities and tags", () => {
+    assert.equal(cleanText("1 &amp;frac12; cup <i>milk</i>"), "1 ½ cup milk");
+});
