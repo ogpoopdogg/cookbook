@@ -446,7 +446,7 @@ function viewBrowse() {
     });
     renderCats();
     if (!browse.cats) mealdb("categories.php").then(d => { browse.cats = (d.categories || []).map(c => c.strCategory); renderCats(); }).catch(() => {});
-    if (browse.results) renderBrowse(); else { browse.cat = browse.cat || "Dessert"; loadBrowse(); }
+    if (browse.results) renderBrowse(); else { browse.cat = browse.cat || "Chicken"; loadBrowse(); }
 }
 
 function renderCats() {
