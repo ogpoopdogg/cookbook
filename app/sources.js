@@ -152,7 +152,39 @@ export async function searchDrinks(q) {
     return out;
 }
 
-// One recipe from any of these three, by its id ("plate-slug", "cl-123", "drink-123").
+// ---------- Tasty (BuzzFeed), through RapidAPI's free BASIC plan ----------
+// Needs Justin's free RapidAPI key here. Until it's filled in, Tasty is skipped. Videos and collections
+// without written steps are left out.
+const TASTY_KEY = "";
+const TASTY = "https://tasty.p.rapidapi.com/";
+let tastyOutUntil = 0;
+async function tasty(path) {
+    const res = await fetch(TASTY + path, { headers: { "X-RapidAPI-Key": TASTY_KEY, "X-RapidAPI-Host": "tasty.p.rapidapi.com" } });
+    if (res.status === 429 || res.status === 403) { tastyOutUntil = Date.now() + 6 * 3600 * 1000; throw new Error("Tasty limit"); }
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    return res.json();
+}
+function recipeFromTasty(t) {
+    const steps = (t.instructions || []).map(i => String(i.display_text || "").trim()).filter(Boolean);
+    const ingredients = [];
+    (t.sections || []).forEach(sec => (sec.components || []).forEach(c => { if (c.raw_text && c.raw_text !== "n/a") ingredients.push(String(c.raw_text).trim()); }));
+    return {
+        title: t.name || "Recipe", ingredients, steps, notes: t.description || "", image: t.thumbnail_url || "",
+        source: t.slug ? "https://tasty.co/recipe/" + t.slug : "",
+        servings: t.num_servings ? String(t.num_servings) : "",
+        totalTime: t.total_time_minutes ? t.total_time_minutes + " min" : ""
+    };
+}
+export async function searchTasty(q) {
+    if (!TASTY_KEY || Date.now() < tastyOutUntil) return [];
+    const d = await tasty("recipes/list?from=0&size=40&q=" + encodeURIComponent(q));
+    return (d.results || []).filter(t => Array.isArray(t.instructions) && t.instructions.length).map(t => {
+        cache["tasty-" + t.id] = normalize(Object.assign(recipeFromTasty(t), { id: "tasty-" + t.id }));
+        return { id: "tasty-" + t.id, title: t.name, image: t.thumbnail_url || "", source: "Tasty", href: "#/x/tasty-" + t.id };
+    });
+}
+
+// One recipe from any of these, by its id ("plate-slug", "cl-123", "drink-123").
 export async function extRecipe(id) {
     if (cache[id]) return cache[id];
     let r;
@@ -162,6 +194,7 @@ export async function extRecipe(id) {
         const d = await getJson(DRINKS + "lookup.php?i=" + encodeURIComponent(id.slice(6)));
         r = recipeFromDrink(d.drinks && d.drinks[0]);
     }
+    else if (id.startsWith("tasty-")) r = recipeFromTasty(await tasty("recipes/get-more-info?id=" + encodeURIComponent(id.slice(6))));
     if (!r) throw new Error("not found");
     cache[id] = normalize(Object.assign(r, { id }));
     return cache[id];
@@ -170,6 +203,7 @@ export async function extRecipe(id) {
 export const EXT_CREDITS = {
     plate: "Recipe from the USDA MyPlate Kitchen (public domain), via <a href='https://myplate.food' target='_blank' rel='noopener'>myplate.food</a>.",
     cl: "Recipe shared by a home cook through the <a href='https://recipes.cooklang.org' target='_blank' rel='noopener'>Cooklang Federation</a>.",
+    tasty: "Recipe from <a href='https://tasty.co' target='_blank' rel='noopener'>Tasty</a>.",
     drink: "Drink from <a href='https://www.thecocktaildb.com' target='_blank' rel='noopener'>TheCocktailDB</a>."
 };
 
@@ -177,7 +211,7 @@ export const hasSpoonacular = () => spoonUsed;
 
 // Everything at once. Each source that answers adds its results; one failing doesn't stop the rest.
 export async function searchAll(q) {
-    const results = await Promise.allSettled([searchMealDb(q), searchWikibooks(q), searchSpoonacular(q), searchMyPlate(q), searchCooklang(q), searchDrinks(q)]);
+    const results = await Promise.allSettled([searchMealDb(q), searchWikibooks(q), searchSpoonacular(q), searchMyPlate(q), searchCooklang(q), searchDrinks(q), searchTasty(q)]);
     if (results.every(r => r.status === "rejected")) return null;
     const lists = results.map(r => r.status === "fulfilled" ? r.value : []);
     // take turns between sources so each shows near the top
