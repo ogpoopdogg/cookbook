@@ -5,9 +5,11 @@
 // fetch the page for us. Tradeoff: they're free and need no setup, but they're run by other people,
 // can be slow or go down, and see which recipe link was asked for (nothing else is sent). If they all
 // fail, the app asks for the recipe text to be pasted instead, which always works.
-// A sturdier option later: a small Firebase function of our own that fetches pages (see README).
+// Once our own Firebase function is deployed (functions/index.js), it's tried first and the public
+// services are only a backup.
 
 import { recipeFromHtml } from "./parse.js";
+import { api, apiReady } from "./api.js";
 
 const PROXIES = [
     url => "https://api.allorigins.win/raw?url=" + encodeURIComponent(url),
@@ -30,8 +32,18 @@ async function getText(url, ms) {
 // Resolves with a recipe, or null when the page was read but holds no recipe.
 // Rejects when the page couldn't be read at all.
 export async function fetchRecipe(url, onTry) {
-    const attempts = [u => u].concat(PROXIES);
     let lastErr = null, readSomething = false;
+    // Our own Firebase function first (functions/index.js), when it's deployed and someone is signed in.
+    if (apiReady()) {
+        try {
+            const d = await api({ do: "page", url }, 20000);
+            if (d.html && d.html.length > 200) {
+                readSomething = true;
+                return recipeFromHtml(d.html, url);   // null: the page has no recipe in it
+            }
+        } catch (e) { lastErr = e; }
+    }
+    const attempts = [u => u].concat(PROXIES);
     for (let i = 0; i < attempts.length; i++) {
         if (onTry) onTry(i);
         try {

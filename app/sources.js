@@ -3,7 +3,7 @@
 //   Wikibooks Cookbook (no key; CORS with origin=*): thousands of community recipes, CC BY-SA
 import { recipeFromMeal, recipeFromWikitext } from "./parse.js";
 import { normalize } from "./store.js";
-import { KEYS } from "./keys.js";
+import { api, apiReady } from "./api.js";
 
 export const MEALDB = "https://www.themealdb.com/api/json/v1/1/";
 const WIKI = "https://en.wikibooks.org/w/api.php";
@@ -79,40 +79,31 @@ export async function searchWikibooks(q) {
         }));
 }
 
-// ---------- spoonacular (free key, 50 points a day) ----------
-const SPOON = "https://api.spoonacular.com/";
-let spoonOutUntil = 0;     // after a "quota used up" answer, skip it for the rest of the day
+// ---------- spoonacular, through our Firebase function (the key stays on the server) ----------
+let spoonOutUntil = 0;     // after "out of free points for today", skip it for a while
 
 export async function searchSpoonacular(q) {
-    if (!KEYS.spoonacular || Date.now() < spoonOutUntil) return [];
-    const res = await fetch(SPOON + "recipes/complexSearch?number=20&instructionsRequired=true&query=" + encodeURIComponent(q) + "&apiKey=" + encodeURIComponent(KEYS.spoonacular));
-    if (res.status === 402 || res.status === 429) { spoonOutUntil = Date.now() + 6 * 3600 * 1000; return []; }
-    if (!res.ok) throw new Error("HTTP " + res.status);
-    const d = await res.json();
-    return (d.results || []).map(r => ({ id: "spoon-" + r.id, title: r.title, image: r.image || "", source: "spoonacular", href: "#/spoon/" + r.id }));
+    if (!apiReady() || Date.now() < spoonOutUntil) return [];
+    try {
+        const d = await api({ do: "search", q });
+        spoonUsed = true;
+        return (d.results || []).map(r => ({ id: "spoon-" + r.id, title: r.title, image: r.image || "", source: "spoonacular", href: "#/spoon/" + r.id }));
+    } catch (e) {
+        if (e.outOfPoints) spoonOutUntil = Date.now() + 6 * 3600 * 1000;
+        throw e;
+    }
 }
 
 export async function spoonRecipe(id) {
     const key = "spoon-" + id;
     if (cache[key]) return cache[key];
-    const d = await getJson(SPOON + "recipes/" + encodeURIComponent(id) + "/information?includeNutrition=false&apiKey=" + encodeURIComponent(KEYS.spoonacular));
-    const steps = [];
-    (d.analyzedInstructions || []).forEach(block => {
-        if (block.name) steps.push(block.name.replace(/:?$/, ":"));
-        (block.steps || []).forEach(s => s.step && steps.push(String(s.step).trim()));
-    });
-    cache[key] = normalize({
-        id: key, title: d.title, image: d.image || "",
-        ingredients: (d.extendedIngredients || []).map(x => x.original).filter(Boolean),
-        steps: steps.length ? steps : String(d.instructions || "").replace(/<[^>]+>/g, "\n").split(/\n+/).map(s => s.trim()).filter(Boolean),
-        source: d.sourceUrl || d.spoonacularSourceUrl || "",
-        servings: d.servings ? d.servings + " servings" : "",
-        totalTime: d.readyInMinutes ? d.readyInMinutes + " min" : ""
-    });
+    const d = await api({ do: "recipe", id });
+    cache[key] = normalize(Object.assign(d.recipe, { id: key }));
     return cache[key];
 }
 
-export const hasSpoonacular = () => !!KEYS.spoonacular;
+let spoonUsed = false;
+export const hasSpoonacular = () => spoonUsed;
 
 // Everything at once. Each source that answers adds its results; one failing doesn't stop the rest.
 export async function searchAll(q) {

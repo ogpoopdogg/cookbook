@@ -58,9 +58,37 @@ The search box and Recipe ideas search these together (`app/sources.js`), taking
   and educational use" and stays free "for testing and personal projects". See https://themealdb.com/documentation.
 - **Wikibooks Cookbook**: no key. It uses the MediaWiki API with `origin=*`, which allows anonymous requests from any
   site (https://www.mediawiki.org/wiki/API:Cross-site_requests). Recipes are CC BY-SA, and the recipe page credits Wikibooks.
-- **spoonacular** (optional): turned on when a free key is put in `app/keys.js`. The free plan gives 50 points a
-  day, shared by everyone using the app, and requires a backlink, which the app shows ("powered by spoonacular").
-  When the day's points run out it's skipped until later. See https://spoonacular.com/food-api/pricing.
+- **spoonacular**, through our own Firebase function, so the key is never in the app (see *Server function* below).
+  The free plan gives 50 points a day, shared by everyone using the app, and requires a backlink, which the app shows
+  ("powered by spoonacular"). When the day's points run out it's skipped until later.
+  See https://spoonacular.com/food-api/pricing.
+
+## Server function (spoonacular key and reading recipe websites)
+
+`functions/` holds one Cloud Function, `cookbookApi`, in its own codebase (`cookbook`), so deploying it never
+touches the other E&C functions. It:
+- searches spoonacular and gets recipe details with the key kept in Secret Manager (`SPOONACULAR_KEY`), and
+- reads recipe websites for the Paste button. It's tried before the public proxy services, which become a backup.
+
+Only signed-in E&C accounts can call it (it checks the Firebase sign-in token), and browsers may call it only from
+app.eandccourier.ca or ogpoopdogg.github.io. Until it's deployed the app quietly skips it.
+
+**Deploy** (in Google Cloud Shell, https://shell.cloud.google.com, signed in with the account that owns the project):
+
+```sh
+git clone https://github.com/ogpoopdogg/cookbook.git
+cd cookbook/functions && npm install && cd ..
+npx firebase-tools login --no-localhost
+npx firebase-tools functions:secrets:set SPOONACULAR_KEY --project eandccourier-36fcc   # paste the key when asked
+npx firebase-tools deploy --only functions:cookbook --project eandccourier-36fcc
+```
+
+**Cost:** Firebase's pricing page lists 2M invocations, 400K GB-seconds and 5 GB outbound data a month at no cost
+on the Blaze plan, and Secret Manager gives 6 active secret versions and 10,000 accesses a month free
+(https://firebase.google.com/pricing, https://cloud.google.com/secret-manager/pricing). `maxInstances: 3` and
+256 MiB keep it small.
+
+Tests: `cd functions && node --test`.
 
 ## Database rule (required once, both versions)
 

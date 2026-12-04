@@ -37,6 +37,11 @@ export async function signInWith(typedEmail, password) {
     return signInWithEmailAndPassword(auth, fullEmail(typedEmail), password);
 }
 
+// A fresh sign-in token for our own Firebase function (api.js).
+export function idToken() {
+    return auth.currentUser ? auth.currentUser.getIdToken() : Promise.resolve(null);
+}
+
 export function signOutNow() {
     return signOut(auth);
 }

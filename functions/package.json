@@ -1,0 +1,14 @@
+{
+  "name": "cookbook-functions",
+  "private": true,
+  "description": "Cookbook server code: recipe search with the hidden spoonacular key, and reading recipe websites",
+  "main": "index.js",
+  "engines": { "node": "22" },
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.10.0",
+    "firebase-functions": "^7.4.0"
+  }
+}
