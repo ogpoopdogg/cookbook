@@ -4,7 +4,6 @@
 import { recipeFromText, recipeFromMeal, findUrl, findDurations, voiceCommand } from "./parse.js";
 import { LocalStore, newId, normalize } from "./store.js";
 import { fetchRecipe } from "./fetcher.js";
-import { setTokenGetter } from "./api.js";
 import { mealdb, searchAll, cached, wikiRecipe, spoonRecipe, hasSpoonacular } from "./sources.js";
 import { confetti, play, greeting, QUIPS, CHEERS, unlockAudio, beep, chime } from "./fun.js";
 
@@ -986,7 +985,6 @@ async function boot() {
     $app.innerHTML = "<main class='wrap center'><div class='spinner'></div></main>";
     try {
         cloud = await import("./cloud.js");
-        setTokenGetter(cloud.idToken);
     } catch (e) {
         $app.innerHTML = "<main class='wrap center'><h2>Can't connect</h2><p class='meta'>Check your internet, then open the app again.</p><button class='btn solid' onclick='location.reload()'>Try again</button></main>";
         return;

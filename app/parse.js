@@ -352,3 +352,21 @@ export function recipeFromWikitext(title, wikitext, url) {
         image: "", source: url || "", servings: wikiPlain(servings), totalTime: wikiPlain(time)
     };
 }
+
+// A spoonacular recipe (recipes/{id}/information).
+export function recipeFromSpoon(d) {
+    const steps = [];
+    ((d && d.analyzedInstructions) || []).forEach(block => {
+        if (block.name) steps.push(String(block.name).replace(/:?$/, ":"));
+        (block.steps || []).forEach(st => { if (st.step) steps.push(String(st.step).trim()); });
+    });
+    if (!steps.length && d && d.instructions) splitSteps(cleanText(d.instructions)).forEach(st => steps.push(st));
+    return {
+        title: (d && d.title) || "Recipe", image: (d && d.image) || "",
+        ingredients: ((d && d.extendedIngredients) || []).map(x => x.original).filter(Boolean),
+        steps, notes: "",
+        source: (d && (d.sourceUrl || d.spoonacularSourceUrl)) || "",
+        servings: d && d.servings ? d.servings + " servings" : "",
+        totalTime: d && d.readyInMinutes ? d.readyInMinutes + " min" : ""
+    };
+}

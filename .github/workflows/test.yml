@@ -14,6 +14,3 @@ jobs:
           node-version: 22
       - name: Reading recipes from websites, pasted text and TheMealDB; timers and voice commands
         run: node --test tests/parse.test.mjs
-      - name: Server function helpers (which links can be fetched, spoonacular recipes)
-        working-directory: functions
-        run: node --test

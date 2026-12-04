@@ -1,9 +1,8 @@
 // Recipe ideas from free recipe libraries, searched together:
 //   TheMealDB  (free test key "1"): by name, each word, category, cuisine and main ingredient
 //   Wikibooks Cookbook (no key; CORS with origin=*): thousands of community recipes, CC BY-SA
-import { recipeFromMeal, recipeFromWikitext } from "./parse.js";
+import { recipeFromMeal, recipeFromWikitext, recipeFromSpoon } from "./parse.js";
 import { normalize } from "./store.js";
-import { api, apiReady } from "./api.js";
 
 export const MEALDB = "https://www.themealdb.com/api/json/v1/1/";
 const WIKI = "https://en.wikibooks.org/w/api.php";
@@ -79,15 +78,28 @@ export async function searchWikibooks(q) {
         }));
 }
 
-// ---------- spoonacular, through our Firebase function (the key stays on the server) ----------
+// ---------- spoonacular (free plan: 50 points a day, "powered by spoonacular" link required) ----------
+// Justin chose to keep the free key in the app (anyone could read it here; the worst case is the day's
+// free points being used up).
+const SPOON = "https://api.spoonacular.com/";
+const SPOON_KEY = "1ca96a100d434dbb82482145977c612c";
 let spoonOutUntil = 0;     // after "out of free points for today", skip it for a while
+let spoonUsed = false;
+
+async function spoon(params) {
+    const res = await fetch(SPOON + params + (params.includes("?") ? "&" : "?") + "apiKey=" + SPOON_KEY);
+    if (res.status === 402 || res.status === 429) { const e = new Error("out of points"); e.outOfPoints = true; throw e; }
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    return res.json();
+}
 
 export async function searchSpoonacular(q) {
-    if (!apiReady() || Date.now() < spoonOutUntil) return [];
+    if (Date.now() < spoonOutUntil) return [];
     try {
-        const d = await api({ do: "search", q });
+        const d = await spoon("recipes/complexSearch?number=20&instructionsRequired=true&query=" + encodeURIComponent(q));
+        const list = d.results || [];
         spoonUsed = true;
-        return (d.results || []).map(r => ({ id: "spoon-" + r.id, title: r.title, image: r.image || "", source: "spoonacular", href: "#/spoon/" + r.id }));
+        return list.map(r => ({ id: "spoon-" + r.id, title: r.title, image: r.image || "", source: "spoonacular", href: "#/spoon/" + r.id }));
     } catch (e) {
         if (e.outOfPoints) spoonOutUntil = Date.now() + 6 * 3600 * 1000;
         throw e;
@@ -97,12 +109,11 @@ export async function searchSpoonacular(q) {
 export async function spoonRecipe(id) {
     const key = "spoon-" + id;
     if (cache[key]) return cache[key];
-    const d = await api({ do: "recipe", id });
-    cache[key] = normalize(Object.assign(d.recipe, { id: key }));
+    const d = await spoon("recipes/" + encodeURIComponent(id) + "/information?includeNutrition=false");
+    cache[key] = normalize(Object.assign(recipeFromSpoon(d), { id: key }));
     return cache[key];
 }
 
-let spoonUsed = false;
 export const hasSpoonacular = () => spoonUsed;
 
 // Everything at once. Each source that answers adds its results; one failing doesn't stop the rest.
