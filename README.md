@@ -60,6 +60,11 @@ The search box and Recipe ideas search these together (`app/sources.js`), taking
   The free plan gives 50 points a day, shared by everyone using the app, and requires a backlink, which the app shows
   ("powered by spoonacular"). When the day's points run out it's skipped until later.
   See https://spoonacular.com/food-api/pricing.
+- **forkify** (no key, about 100 requests an hour; https://forkify-api.herokuapp.com): recipes from food blogs and big
+  recipe sites, with ingredients and a link to the original page. It has no cooking steps, so the app reads them from
+  that page (through the same free proxies as pasted links). If that page can't be read, the recipe says where the steps are.
+- **Melissa's sign-in**: her email is never in the code (the repo is public). The phone remembers it after her first
+  sign-in, and after that she only types her password.
 
 ## Database rule (required once, both versions)
 

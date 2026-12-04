@@ -1,8 +1,12 @@
 // Recipe ideas from free recipe libraries, searched together:
 //   TheMealDB  (free test key "1"): by name, each word, category, cuisine and main ingredient
 //   Wikibooks Cookbook (no key; CORS with origin=*): thousands of community recipes, CC BY-SA
+//   spoonacular (free key, 50 points a day)
+//   forkify (no key, about 100 requests an hour): recipes from food blogs and big recipe sites, with
+//     ingredients and the original web page. The steps are read from that page when it can be reached.
 import { recipeFromMeal, recipeFromWikitext, recipeFromSpoon } from "./parse.js";
 import { normalize } from "./store.js";
+import { fetchRecipe } from "./fetcher.js";
 
 export const MEALDB = "https://www.themealdb.com/api/json/v1/1/";
 const WIKI = "https://en.wikibooks.org/w/api.php";
@@ -114,11 +118,59 @@ export async function spoonRecipe(id) {
     return cache[key];
 }
 
+// ---------- forkify ----------
+const FORK = "https://forkify-api.jonas.io/api/v2/recipes";
+const FRACTIONS = { 0.25: "¼", 0.5: "½", 0.75: "¾", 0.33: "⅓", 0.67: "⅔" };
+function amount(n) {
+    if (typeof n !== "number" || !n) return "";
+    const whole = Math.floor(n), part = Math.round((n - whole) * 100) / 100;
+    if (!part) return String(whole);
+    if (!FRACTIONS[part]) return String(Math.round(n * 100) / 100);
+    return (whole ? whole + " " : "") + FRACTIONS[part];
+}
+
+export async function searchForkify(q) {
+    const get = term => getJson(FORK + "?search=" + encodeURIComponent(term), 8000).then(d => (d.data && d.data.recipes) || []);
+    let list = await get(q);
+    // It only knows single words like "pizza" or "chicken", so try the main word too.
+    if (!list.length) {
+        const words = q.toLowerCase().split(/\s+/).filter(w => w.length >= 3);
+        if (words.length > 1) list = await get(words[words.length - 1]);
+    }
+    return list.map(r => ({ id: "fork-" + r.id, title: r.title, image: r.image_url || "", source: r.publisher || "forkify", href: "#/fork/" + r.id }));
+}
+
+export async function forkRecipe(id) {
+    const key = "fork-" + id;
+    if (cache[key]) return cache[key];
+    const d = await getJson(FORK + "/" + encodeURIComponent(id));
+    const f = (d.data && d.data.recipe) || {};
+    let r = {
+        title: f.title || "", image: f.image_url || "", source: f.source_url || "",
+        servings: f.servings ? String(f.servings) : "", totalTime: f.cooking_time ? f.cooking_time + " min" : "",
+        ingredients: (f.ingredients || []).map(i => [amount(i.quantity), i.unit, i.description].filter(Boolean).join(" ")).filter(Boolean),
+        steps: [], notes: ""
+    };
+    // Steps aren't in forkify, so read them from the recipe's own page.
+    if (r.source) {
+        try {
+            const page = await fetchRecipe(r.source);
+            if (page && page.steps && page.steps.length) {
+                r.steps = page.steps;
+                if (page.ingredients && page.ingredients.length >= r.ingredients.length) r.ingredients = page.ingredients;
+            }
+        } catch (e) { /* page couldn't be read */ }
+    }
+    if (!r.steps.length && r.source) r.notes = "The cooking steps are on the original website: " + r.source;
+    cache[key] = normalize(Object.assign(r, { id: key }));
+    return cache[key];
+}
+
 export const hasSpoonacular = () => spoonUsed;
 
 // Everything at once. Each source that answers adds its results; one failing doesn't stop the rest.
 export async function searchAll(q) {
-    const results = await Promise.allSettled([searchMealDb(q), searchWikibooks(q), searchSpoonacular(q)]);
+    const results = await Promise.allSettled([searchMealDb(q), searchWikibooks(q), searchSpoonacular(q), searchForkify(q)]);
     if (results.every(r => r.status === "rejected")) return null;
     const lists = results.map(r => r.status === "fulfilled" ? r.value : []);
     // take turns between sources so each shows near the top

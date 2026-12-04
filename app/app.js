@@ -4,7 +4,7 @@
 import { recipeFromText, recipeFromMeal, findUrl, findDurations, voiceCommand } from "./parse.js";
 import { LocalStore, newId, normalize } from "./store.js";
 import { fetchRecipe } from "./fetcher.js";
-import { mealdb, searchAll, cached, wikiRecipe, spoonRecipe, hasSpoonacular } from "./sources.js";
+import { mealdb, searchAll, cached, wikiRecipe, spoonRecipe, forkRecipe, hasSpoonacular } from "./sources.js";
 import { CATEGORIES, findCategory, trimIdeas } from "./categories.js";
 import { confetti, play, greeting, QUIPS, CHEERS, unlockAudio, beep, chime } from "./fun.js";
 
@@ -114,6 +114,7 @@ function route() {
         case "meal": return viewMeal(id);
         case "wiki": return viewWiki(id);
         case "spoon": return viewSpoon(id);
+        case "fork": return viewFork(id);
         case "settings": return viewSettings();
         default: return viewHome();
     }
@@ -495,7 +496,7 @@ function renderBrowse() {
     if (!list.length) { el.innerHTML = "<div class='empty'><p>No recipes found. Try another one.</p></div>"; return; }
     el.innerHTML = "<p class='meta sg-count'>" + list.length + " recipes</p><div class='cards'>" + list.slice(0, 80).map(m => card({ id: m.id, title: m.title, image: m.image }, { href: m.href, noHeart: true })).join("") + "</div>" +
         (list.some(m => m.source === "spoonacular") ? SPOON_CREDIT : "") +
-        "<p class='source' style='margin-top:20px'>Recipe ideas from TheMealDB, the Wikibooks Cookbook and spoonacular.</p>";
+        "<p class='source' style='margin-top:20px'>Recipe ideas from TheMealDB, the Wikibooks Cookbook, spoonacular and forkify.</p>";
 }
 
 async function viewMeal(id) {
@@ -527,6 +528,9 @@ const SPOON_CREDIT = "<p class='source'>Some recipe ideas <a href='https://spoon
 
 function viewWiki(enc) {
     return viewExternal("#/wiki/" + enc, () => wikiRecipe(decodeURIComponent(enc || "")), "<p class='source'>Recipe from the Wikibooks Cookbook (CC BY-SA).</p>");
+}
+function viewFork(id) {
+    return viewExternal("#/fork/" + id, () => forkRecipe(id), "<p class='source'>Found with the free forkify recipe search.</p>");
 }
 function viewSpoon(id) {
     return viewExternal("#/spoon/" + id, () => spoonRecipe(id), SPOON_CREDIT);
@@ -960,16 +964,22 @@ function startWith(s) {
     else route();
 }
 
+// The fun version is for one person: after her first sign-in the phone remembers her email (it is never
+// put in the code, which is public), so from then on she only types her password.
+const EMAIL_KEY = "cookbook.signInEmail";
+function savedEmail() { try { return C.onePerson ? localStorage.getItem(EMAIL_KEY) || "" : ""; } catch (e) { return ""; } }
+
 function viewSignIn(msg) {
+    const known = savedEmail();
     $app.innerHTML = header(FUN ? "Sign in once, and every recipe saves itself" : "Sign in with your E&C account") + "<main class='wrap'>" +
         "<form id='signin' class='section' autocomplete='on'>" +
-        (C.signInAs
+        (known
             // This version is only for one person, so only her password is asked for. The hidden
             // username lets the phone remember the password for this account.
-            ? "<input type='hidden' id='sEmail' name='username' autocomplete='username' value='" + esc(C.signInAs) + "'>" +
+            ? "<input type='hidden' id='sEmail' name='username' autocomplete='username' value='" + esc(known) + "'>" +
               "<p class='signin-who'>" + (C.avatar ? "<img src='" + esc(C.avatar) + "' alt=''>" : "") + "<span>Hi " + esc(C.person || "") + "!<small>Type your password to start</small></span></p>"
-            : "<label class='f' for='sEmail'>Email</label><input class='in' id='sEmail' name='username' autocomplete='username' inputmode='email' autocapitalize='none' placeholder='name@ec.com' required>") +
-        "<label class='f' for='sPass'>Password</label><input class='in' id='sPass' name='password' type='password' autocomplete='current-password' required" + (C.signInAs ? " autofocus" : "") + ">" +
+            : "<label class='f' for='sEmail'>Email</label><input class='in' id='sEmail' name='username' autocomplete='username' inputmode='email' autocapitalize='none' placeholder='" + (C.onePerson ? "Your email" : "name@ec.com") + "' required>") +
+        "<label class='f' for='sPass'>Password</label><input class='in' id='sPass' name='password' type='password' autocomplete='current-password' required" + (known ? " autofocus" : "") + ">" +
         "<p class='meta' id='sMsg' role='alert' style='margin-top:12px'>" + esc(msg || (FUN ? "You'll stay signed in on this phone." : "Use the same sign-in as Timeclock and the other E&C apps.")) + "</p>" +
         "<button class='btn solid wide' id='sBtn' style='min-height:60px;font-size:1.2rem'>" + (FUN ? "Let's cook! 👩‍🍳" : "Sign in") + "</button></form></main>";
     document.getElementById("signin").addEventListener("submit", async e => {
@@ -977,10 +987,12 @@ function viewSignIn(msg) {
         const btn = document.getElementById("sBtn"), m = document.getElementById("sMsg");
         btn.disabled = true; m.textContent = "Signing in…";
         try {
-            await cloud.signInWith(document.getElementById("sEmail").value, document.getElementById("sPass").value);
+            const email = document.getElementById("sEmail").value;
+            await cloud.signInWith(email, document.getElementById("sPass").value);
+            if (C.onePerson) try { localStorage.setItem(EMAIL_KEY, cloud.fullEmail(email)); } catch (e) { /* not remembered */ }
         } catch (err) {
             const code = err && err.code;
-            m.textContent = C.signInAs && /invalid-credential|wrong-password/.test(code || "") ? "That password isn't right. Try again."
+            m.textContent = known && /invalid-credential|wrong-password/.test(code || "") ? "That password isn't right. Try again."
                 : cloud.SIGNIN_ERRORS[code] || "Couldn't sign in. Try again.";
             btn.disabled = false;
         }
