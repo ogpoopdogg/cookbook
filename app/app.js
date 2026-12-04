@@ -5,6 +5,7 @@ import { recipeFromText, recipeFromMeal, findUrl, findDurations, voiceCommand } 
 import { LocalStore, newId, normalize } from "./store.js";
 import { fetchRecipe } from "./fetcher.js";
 import { mealdb, searchAll, cached, wikiRecipe, spoonRecipe, hasSpoonacular } from "./sources.js";
+import { CATEGORIES, findCategory, trimIdeas } from "./categories.js";
 import { confetti, play, greeting, QUIPS, CHEERS, unlockAudio, beep, chime } from "./fun.js";
 
 const C = Object.assign({ name: "Cookbook", person: "", fun: false, cloud: false, storageKey: "cookbook.v1", avatar: "" }, window.COOKBOOK || {});
@@ -426,54 +427,63 @@ function viewPaste() {
     };
 }
 
-// ---------- browse (TheMealDB, free test key "1") ----------
-const browse = { cat: "", q: "", results: null, cats: null, loading: false, error: "" };
+// ---------- browse: broad categories that open into smaller ones (app/categories.js) ----------
+const browse = { cat: "Chicken", sub: "", q: "", results: null, loading: false, error: "", seq: 0 };
 
 function viewBrowse() {
     $app.innerHTML = "<main class='wrap'>" + backLink("Home") +
         "<h1>" + (FUN ? "Find new recipes 🔎" : "Find new recipes") + "</h1>" +
         "<form id='bForm'><input class='search' id='bSearch' type='search' placeholder='Search, like chicken or pie' value='" + esc(browse.q) + "' enterkeyhint='search'></form>" +
-        "<div class='chips' id='cats'></div>" +
+        "<div class='chips cats' id='cats'></div>" +
+        "<div id='subs'></div>" +
         "<button class='btn wide' data-act='random' style='margin-bottom:14px'>" + (FUN ? "🎲 " : "") + "Surprise me</button>" +
-        "<div id='bResults'></div>" +
-        "<p class='source' style='margin-top:20px'>Recipe ideas from TheMealDB.</p></main>";
+        "<div id='bResults'></div></main>";
     document.getElementById("bForm").addEventListener("submit", e => {
         e.preventDefault();
         browse.q = document.getElementById("bSearch").value.trim();
-        browse.cat = "";
         document.getElementById("bSearch").blur();
         loadBrowse();
     });
-    renderCats();
-    if (!browse.cats) mealdb("categories.php").then(d => { browse.cats = (d.categories || []).map(c => c.strCategory); renderCats(); }).catch(() => {});
-    if (browse.results) renderBrowse(); else { browse.cat = browse.cat || "Chicken"; loadBrowse(); }
+    renderCats(true);
+    if (browse.results) renderBrowse(); else loadBrowse();
 }
 
-function renderCats() {
-    const el = document.getElementById("cats");
-    if (!el || !browse.cats) return;
-    el.innerHTML = browse.cats.map(c => "<button class='chip" + (browse.cat === c ? " on" : "") + "' data-cat='" + esc(c) + "'>" + esc(c) + "</button>").join("");
+function renderCats(scroll) {
+    const el = document.getElementById("cats"), subEl = document.getElementById("subs");
+    if (!el) return;
+    const on = browse.q ? null : findCategory(browse.cat);
+    el.innerHTML = CATEGORIES.map(c => "<button class='chip big-chip" + (on === c ? " on" : "") + "' data-cat='" + esc(c.name) + "'>" + (FUN ? c.emoji + " " : "") + esc(c.name) + "</button>").join("");
+    if (scroll && on) { const b = el.querySelector(".on"); if (b) el.scrollLeft = b.offsetLeft - 16; }
+    subEl.innerHTML = on ? "<div class='chips wrap subs'>" +
+        (on.meal || on.all ? "<button class='chip" + (!browse.sub ? " on" : "") + "' data-sub=''>All " + esc(on.name.toLowerCase()) + "</button>" : "") +
+        on.subs.map(s => "<button class='chip" + (browse.sub === s.label ? " on" : "") + "' data-sub='" + esc(s.label) + "'>" + esc(s.label) + "</button>").join("") + "</div>" : "";
 }
 
 async function loadBrowse() {
+    const seq = ++browse.seq;
     browse.loading = true; browse.error = "";
+    const c0 = findCategory(browse.cat);
+    if (!browse.q && !browse.sub && !c0.meal && !c0.all) browse.sub = c0.subs[0].label;
     renderBrowse();
+    renderCats(true);
+    let results = null, error = "";
     try {
-        if (browse.q) {
-            const list = await findIdeas(browse.q);
-            if (!list) throw new Error("offline");
-            browse.results = list;
-        } else {
-            const d = await mealdb("filter.php?c=" + encodeURIComponent(browse.cat));
-            browse.results = (d.meals || []).map(m => ({ id: "meal-" + m.idMeal, title: m.strMeal, image: m.strMealThumb ? m.strMealThumb + "/preview" : "", href: "#/meal/" + m.idMeal }));
-        }
+        const cat = findCategory(browse.cat);
+        const sub = cat.subs.find(s => s.label === browse.sub);
+        if (browse.q) results = await findIdeas(browse.q);
+        else if (sub) results = trimIdeas(await findIdeas(sub.q), cat, sub);
+        else if (cat.meal) {
+            const d = await mealdb("filter.php?c=" + encodeURIComponent(cat.meal));
+            results = (d.meals || []).map(m => ({ id: "meal-" + m.idMeal, title: m.strMeal, image: m.strMealThumb ? m.strMealThumb + "/preview" : "", href: "#/meal/" + m.idMeal }));
+        } else results = await findIdeas(cat.all);
+        if (!results) throw new Error("offline");
     } catch (e) {
-        browse.results = null;
-        browse.error = "Couldn't load recipe ideas. Check your internet and try again.";
+        results = null;
+        error = "Couldn't load recipe ideas. Check your internet and try again.";
     }
-    browse.loading = false;
+    if (seq !== browse.seq) return; // she tapped something else meanwhile
+    browse.results = results; browse.error = error; browse.loading = false;
     renderBrowse();
-    renderCats();
 }
 
 function renderBrowse() {
@@ -482,8 +492,10 @@ function renderBrowse() {
     if (browse.loading) { el.innerHTML = "<div class='spinner'></div>"; return; }
     if (browse.error) { el.innerHTML = "<div class='warn-box'>" + esc(browse.error) + "</div>"; return; }
     const list = browse.results || [];
-    if (!list.length) { el.innerHTML = "<div class='empty'><p>No recipes found. Try another word.</p></div>"; return; }
-    el.innerHTML = "<div class='cards'>" + list.map(m => card({ id: m.id, title: m.title, image: m.image }, { href: m.href, noHeart: true })).join("") + "</div>";
+    if (!list.length) { el.innerHTML = "<div class='empty'><p>No recipes found. Try another one.</p></div>"; return; }
+    el.innerHTML = "<p class='meta sg-count'>" + list.length + " recipes</p><div class='cards'>" + list.slice(0, 80).map(m => card({ id: m.id, title: m.title, image: m.image }, { href: m.href, noHeart: true })).join("") + "</div>" +
+        (list.some(m => m.source === "spoonacular") ? SPOON_CREDIT : "") +
+        "<p class='source' style='margin-top:20px'>Recipe ideas from TheMealDB, the Wikibooks Cookbook and spoonacular.</p>";
 }
 
 async function viewMeal(id) {
@@ -833,7 +845,9 @@ document.addEventListener("click", async e => {
     const f = t.closest("[data-filter]");
     if (f) { filter = f.dataset.filter; document.querySelectorAll("[data-filter]").forEach(x => x.classList.toggle("on", x === f)); return renderList(); }
     const cat = t.closest("[data-cat]");
-    if (cat) { browse.cat = cat.dataset.cat; browse.q = ""; const s = document.getElementById("bSearch"); if (s) s.value = ""; return loadBrowse(); }
+    if (cat) { browse.cat = cat.dataset.cat; browse.sub = ""; browse.q = ""; const s = document.getElementById("bSearch"); if (s) s.value = ""; return loadBrowse(); }
+    const sub = t.closest("[data-sub]");
+    if (sub) { browse.sub = sub.dataset.sub; browse.q = ""; const s = document.getElementById("bSearch"); if (s) s.value = ""; return loadBrowse(); }
     const ing = t.closest("[data-ing]");
     if (ing) return ing.classList.toggle("got");
     const cing = t.closest("[data-cing]");
