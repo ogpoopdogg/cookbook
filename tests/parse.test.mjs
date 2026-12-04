@@ -177,3 +177,16 @@ test("MyPlate Kitchen and TheCocktailDB recipes", async () => {
     assert.deepEqual(d.ingredients, ["1 1/2 oz Tequila", "Salt"]);
     assert.deepEqual(d.steps, ["Shake with ice."]);
 });
+
+test("Markdown recipes from the open collections", async () => {
+    const { recipeFromMarkdown } = await import("../app/parse.js");
+    const based = recipeFromMarkdown("---\ntitle: Jam\nauthor: x\n---\n\n![Jam](/pix/jam.webp)\n\n- ⏲️ Prep time: 10 min\n\n## Ingredients\n\n- 1 kg fruit\n- 1 kg sugar\n\n## Directions\n\n1. Cut the fruit.\n2. Cook on low.\n   Stir often.\n");
+    assert.equal(based.title, "Jam");
+    assert.deepEqual(based.ingredients, ["1 kg fruit", "1 kg sugar"]);
+    assert.deepEqual(based.steps, ["Cut the fruit.", "Cook on low. Stir often."]);
+    const chow = recipeFromMarkdown("---\nlayout: recipe\ntitle:  \"Banana Bread\"\ningredients:\n- 4 bananas\n- 2 eggs\ndirections:\n- Beat the eggs\n- Bake\n---\nFrom Angie's mom");
+    assert.deepEqual([chow.title, chow.ingredients.length, chow.steps], ["Banana Bread", 2, ["Beat the eggs", "Bake"]]);
+    const family = recipeFromMarkdown("# Speculaas\n\n* 8oz butter\n* 1 egg\n\nCream butter and sugar.\nAdd the egg.\n\nBake at 180C for 15 minutes.\n\nSource: Rally cook book");
+    assert.deepEqual(family.steps, ["Cream butter and sugar. Add the egg.", "Bake at 180C for 15 minutes."]);
+    assert.equal(family.notes, "Source: Rally cook book");
+});

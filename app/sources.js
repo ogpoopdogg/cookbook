@@ -6,7 +6,9 @@
 //     opens a day for each phone): https://myplate.food/api
 //   Cooklang Federation (no key, ~8,000 community recipes): https://recipes.cooklang.org/about
 //   TheCocktailDB (free test key "1", drinks; same makers as TheMealDB)
-import { recipeFromMeal, recipeFromWikitext, recipeFromSpoon, recipeFromMyPlate, recipeFromCooklang, recipeFromDrink } from "./parse.js";
+//   The free recipe library: about 20,000 public-domain and openly licensed recipes kept as Markdown on
+//     GitHub (see LIBRARY below and tools/build-library.mjs). Their titles are in app/library-index.json.
+import { recipeFromMeal, recipeFromWikitext, recipeFromSpoon, recipeFromMyPlate, recipeFromCooklang, recipeFromDrink, recipeFromMarkdown } from "./parse.js";
 import { normalize } from "./store.js";
 
 export const MEALDB = "https://www.themealdb.com/api/json/v1/1/";
@@ -184,6 +186,75 @@ export async function searchTasty(q) {
     });
 }
 
+// ---------- free recipe library (openly licensed collections on GitHub) ----------
+const GH = "https://raw.githubusercontent.com/";
+const ORA_NAMES = {
+    "canadian-kitchen": "Canadian Kitchen, 1911–1915", "ye-old-american": "Old American cookbooks, 1796–1896",
+    "louisiana-creole": "Louisiana Creole Kitchen", "victorian-britain": "Mrs Beeton, 1861", "australian-table": "Australian Table, 1864–1930",
+    "jewish-kitchen": "Jewish Kitchen", "indian-kitchen": "Indian Kitchen, 1880–1900", "filipino-kitchen": "Manila Cook Book, 1919",
+    "ottoman-turkish": "Turkish Cookery Book, 1864", "chinese-kitchen": "Chinese Kitchen, 1911–1917", "japanese-kitchen": "Japanese Kitchen, 1914",
+    "west-indies": "West Indies Kitchen, 1900"
+};
+export const LIBRARY = [
+    { name: "Based Cooking", raw: GH + "lukesmithxyz/based.cooking/master/content/", page: "https://github.com/lukesmithxyz/based.cooking/blob/master/content/",
+      credit: "Recipe from <a href='https://based.cooking' target='_blank' rel='noopener'>Based Cooking</a> (public domain)." },
+    { name: "Public Domain Recipes", raw: GH + "ronaldl29/public-domain-recipes/main/content/", page: "https://github.com/ronaldl29/public-domain-recipes/blob/main/content/",
+      credit: "Recipe from <a href='https://publicdomainrecipes.com' target='_blank' rel='noopener'>Public Domain Recipes</a> (public domain)." },
+    { name: "Open Recipe Archive", raw: GH + "AdamBouhmad/open-recipe-archive/main/collections/", page: "https://github.com/AdamBouhmad/open-recipe-archive/blob/main/collections/",
+      credit: "Old-time recipe from a public-domain cookbook, through the <a href='https://github.com/AdamBouhmad/open-recipe-archive' target='_blank' rel='noopener'>Open Recipe Archive</a>. Old recipes can use old measures, so read it through first." },
+    { name: "Chowdown", raw: GH + "clarklab/chowdown/master/_recipes/", page: "https://github.com/clarklab/chowdown/blob/master/_recipes/",
+      credit: "Recipe from <a href='https://github.com/clarklab/chowdown' target='_blank' rel='noopener'>Chowdown</a> (public domain)." },
+    { name: "Wickham family recipes", raw: GH + "hadley/recipes/master/recipes/", page: "https://github.com/hadley/recipes/blob/master/recipes/",
+      credit: "Recipe from the <a href='https://github.com/hadley/recipes' target='_blank' rel='noopener'>Wickham family recipes</a> (CC BY 4.0)." },
+    { name: "Sandwich Zone", raw: GH + "Sandwich-Zone/sandwiches/master/", page: "https://github.com/Sandwich-Zone/sandwiches/blob/master/",
+      credit: "Recipe from <a href='https://github.com/Sandwich-Zone/sandwiches' target='_blank' rel='noopener'>Sandwich Zone</a> (CC0)." }
+];
+let libIndex = null;
+function loadLibrary() {
+    if (!libIndex) libIndex = getJson(new URL("library-index.json", import.meta.url).href, 20000)
+        .then(d => { d.items.forEach(it => { it.low = it[0].toLowerCase(); }); return d; })
+        .catch(e => { libIndex = null; throw e; });
+    return libIndex;
+}
+// "lib-<source>-<path>", with "~" for "/" and the Open Recipe Archive's collection number first.
+function libId(it) { return "lib-" + it[1] + "-" + (it[1] === 2 ? it[3] + "-" : "") + it[2].replace(/\//g, "~"); }
+
+export async function searchLibrary(q) {
+    const d = await loadLibrary();
+    const words = q.toLowerCase().split(/[^a-z0-9']+/).filter(w => w.length >= 2).map(singular);
+    if (!words.length) return [];
+    const phrase = q.toLowerCase().trim();
+    const hits = d.items.filter(it => words.every(w => it.low.includes(w)));
+    // modern collections first, then titles that start with or contain the whole search
+    const rank = it => (it[1] === 2 ? 4 : 0) + (it.low.startsWith(phrase) ? 0 : it.low.includes(phrase) ? 1 : 2) + it.low.length / 1000;
+    return hits.sort((a, b) => rank(a) - rank(b)).slice(0, 40).map(it => ({
+        id: libId(it), title: it[0], image: "",
+        source: it[1] === 2 ? ORA_NAMES[d.ora[it[3]]] || "Old cookbook" : LIBRARY[it[1]].name,
+        href: "#/x/" + libId(it)
+    }));
+}
+
+async function libRecipe(id) {
+    const m = /^lib-(\d+)-(.+)$/.exec(id);
+    if (!m || !LIBRARY[+m[1]]) throw new Error("not found");
+    const src = LIBRARY[+m[1]];
+    let p = m[2];
+    if (+m[1] === 2) {
+        const d = await loadLibrary();
+        const k = p.indexOf("-");
+        p = d.ora[+p.slice(0, k)] + "/recipes/" + p.slice(k + 1);
+    }
+    p = p.replace(/~/g, "/");
+    const res = await fetch(src.raw + p.split("/").map(encodeURIComponent).join("/") + ".md");
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const md = await res.text();
+    const r = recipeFromMarkdown(md, p.split("/").pop().replace(/[-_]/g, " "));
+    const img = /!\[[^\]]*\]\((\/pix\/[^)\s]+)\)/.exec(md);   // based.cooking pictures
+    if (img && +m[1] <= 1) r.image = src.raw.replace(/content\/$/, "static") + img[1];
+    r.source = src.page + p.split("/").map(encodeURIComponent).join("/") + ".md";
+    return r;
+}
+
 // One recipe from any of these, by its id ("plate-slug", "cl-123", "drink-123").
 export async function extRecipe(id) {
     if (cache[id]) return cache[id];
@@ -194,6 +265,7 @@ export async function extRecipe(id) {
         const d = await getJson(DRINKS + "lookup.php?i=" + encodeURIComponent(id.slice(6)));
         r = recipeFromDrink(d.drinks && d.drinks[0]);
     }
+    else if (id.startsWith("lib-")) r = await libRecipe(id);
     else if (id.startsWith("tasty-")) r = recipeFromTasty(await tasty("recipes/get-more-info?id=" + encodeURIComponent(id.slice(6))));
     if (!r) throw new Error("not found");
     cache[id] = normalize(Object.assign(r, { id }));
@@ -211,7 +283,7 @@ export const hasSpoonacular = () => spoonUsed;
 
 // Everything at once. Each source that answers adds its results; one failing doesn't stop the rest.
 export async function searchAll(q) {
-    const results = await Promise.allSettled([searchMealDb(q), searchWikibooks(q), searchSpoonacular(q), searchMyPlate(q), searchCooklang(q), searchDrinks(q), searchTasty(q)]);
+    const results = await Promise.allSettled([searchMealDb(q), searchWikibooks(q), searchSpoonacular(q), searchMyPlate(q), searchCooklang(q), searchDrinks(q), searchTasty(q), searchLibrary(q)]);
     if (results.every(r => r.status === "rejected")) return null;
     const lists = results.map(r => r.status === "fulfilled" ? r.value : []);
     // take turns between sources so each shows near the top

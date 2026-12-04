@@ -66,6 +66,19 @@ The search box and Recipe ideas search these together (`app/sources.js`), taking
   browser calls and needs no key. See https://recipes.cooklang.org/about. The app turns the Cooklang text into plain steps.
 - **TheCocktailDB** (free test key "1", same makers and terms as TheMealDB): drinks, with a Drinks category in Recipe ideas.
   See https://www.thecocktaildb.com/api.php.
+- **Free recipe library** (no key, about 20,000 recipes): openly licensed recipe collections kept as Markdown on
+  GitHub. `app/library-index.json` holds their titles, so searching happens on the phone; a recipe's file is downloaded
+  from raw.githubusercontent.com (which allows browser requests) when it's opened. Rebuild the list with
+  `node tools/build-library.mjs <download folder>` (see the top of that file). Only recipes with ingredients and steps
+  are listed. The collections:
+  - Based Cooking (public domain): https://github.com/lukesmithxyz/based.cooking
+  - Public Domain Recipes (Unlicense): https://github.com/ronaldl29/public-domain-recipes
+  - Open Recipe Archive, the English-language collections (public-domain cookbooks from 1796 to 1930, including
+    The Canadian Kitchen, Mrs Beeton and Louisiana Creole): https://github.com/AdamBouhmad/open-recipe-archive
+  - Chowdown (Unlicense): https://github.com/clarklab/chowdown
+  - Wickham family recipes (CC BY 4.0): https://github.com/hadley/recipes
+  - Sandwich Zone (CC0): https://github.com/Sandwich-Zone/sandwiches
+- **Tasty** is built in but switched off until a free RapidAPI key is added to `TASTY_KEY` in `app/sources.js`.
 - Every source above includes full cooking steps. Justin asked for sources without steps to be left out (forkify was removed).
 - **Melissa's sign-in**: her email is never in the code (the repo is public). The phone remembers it after her first
   sign-in, and after that she only types her password.

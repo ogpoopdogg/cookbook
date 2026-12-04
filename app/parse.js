@@ -455,3 +455,60 @@ export function recipeFromDrink(dr) {
         totalTime: ""
     };
 }
+
+// A recipe written in Markdown, as the open recipe collections on GitHub keep them (based.cooking, Public
+// Domain Recipes, the Open Recipe Archive, Chowdown, the Wickham family recipes, Sandwich Zone).
+// Handles: front matter (title, and Chowdown's ingredients:/directions: lists), "- " or "* " ingredient
+// lists, numbered steps (with wrapped lines), or plain paragraphs as steps when there are no numbers.
+export function recipeFromMarkdown(md, fallbackTitle) {
+    let t = String(md || "").replace(/\r/g, "");
+    let title = "", front = "";
+    const fm = /^---\s*\n([\s\S]*?)\n---\s*\n?/.exec(t);
+    if (fm) { front = fm[1]; t = t.slice(fm[0].length); }
+    const fmVal = k => { const m = new RegExp("^" + k + ":\\s*(.+)$", "m").exec(front); return m ? m[1].trim().replace(/^["']|["']$/g, "").replace(/\\"/g, '"') : ""; };
+    const fmList = k => {
+        const m = new RegExp("^" + k + ":\\s*\\n((?:\\s*-\\s.*\\n?)+)", "m").exec(front);
+        return m ? m[1].split("\n").map(l => l.replace(/^\s*-\s+/, "").trim()).filter(Boolean) : [];
+    };
+    title = fmVal("title");
+    let ingredients = fmList("ingredients"), steps = fmList("directions");
+    const notes = [];
+    const inline = s => cleanText(s.replace(/!\[[^\]]*\]\([^)]*\)/g, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_`]+/g, ""));
+    if (!ingredients.length && !steps.length) {
+        const lines = t.split("\n");
+        let section = "", paraSteps = [], cur = null, para = "";
+        const flushPara = () => { if (para.trim()) paraSteps.push(para.trim()); para = ""; };
+        lines.forEach(raw => {
+            const line = raw.trimEnd();
+            const h = /^(#{1,6})\s+(.*)$/.exec(line);
+            if (h) {
+                flushPara(); cur = null;
+                if (h[1] === "#" && !title) { title = h[2].trim(); return; }
+                section = /ingredient/i.test(h[2]) ? "ing" : /direction|method|instruction|step|preparation|procedure/i.test(h[2]) ? "dir" : section === "dir" ? "dir" : "other";
+                return;
+            }
+            const bullet = /^\s*[-*+]\s+(.*)$/.exec(line), num = /^\s*\d+[.)]\s+(.*)$/.exec(line);
+            if (num) { flushPara(); steps.push(num[1].trim()); cur = steps.length - 1; return; }
+            if (bullet) {
+                flushPara(); cur = null;
+                if (section === "dir") steps.push(bullet[1].trim());
+                else if (!/(prep|cook|total) time|servings|yield|⏲️|🍳|🍽️/i.test(bullet[1])) ingredients.push(bullet[1].trim());
+                return;
+            }
+            if (!line.trim()) { flushPara(); cur = null; return; }
+            if (cur !== null && /^\s+\S/.test(raw)) { steps[cur] += " " + line.trim(); return; }
+            if (/^!\[/.test(line.trim())) return;
+            if (/^(time|comments?|source|serves|makes|note)s?:/i.test(line.trim())) { flushPara(); notes.push(line.trim()); return; }
+            if (ingredients.length && section !== "other") para += (para ? " " : "") + line.trim();
+        });
+        flushPara();
+        if (!steps.length) paraSteps.forEach(p => splitSteps(p).forEach(s => steps.push(s)));
+    }
+    return {
+        title: inline(title || fallbackTitle || "Recipe"),
+        ingredients: ingredients.map(inline).filter(Boolean),
+        steps: steps.map(inline).filter(Boolean),
+        notes: notes.map(inline).join(" "),
+        image: "", source: "", servings: "", totalTime: ""
+    };
+}

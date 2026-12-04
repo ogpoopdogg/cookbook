@@ -4,7 +4,7 @@
 import { recipeFromText, recipeFromMeal, findUrl, findDurations, voiceCommand } from "./parse.js";
 import { LocalStore, newId, normalize } from "./store.js";
 import { fetchRecipe } from "./fetcher.js";
-import { mealdb, searchAll, cached, wikiRecipe, spoonRecipe, extRecipe, EXT_CREDITS, hasSpoonacular } from "./sources.js";
+import { mealdb, searchAll, cached, wikiRecipe, spoonRecipe, extRecipe, EXT_CREDITS, LIBRARY, hasSpoonacular } from "./sources.js";
 import { CATEGORIES, findCategory, trimIdeas } from "./categories.js";
 import { confetti, play, greeting, QUIPS, CHEERS, unlockAudio, beep, chime } from "./fun.js";
 
@@ -496,7 +496,7 @@ function renderBrowse() {
     if (!list.length) { el.innerHTML = "<div class='empty'><p>No recipes found. Try another one.</p></div>"; return; }
     el.innerHTML = "<p class='meta sg-count'>" + list.length + " recipes</p><div class='cards'>" + list.slice(0, 80).map(m => card({ id: m.id, title: m.title, image: m.image }, { href: m.href, noHeart: true })).join("") + "</div>" +
         (list.some(m => m.source === "spoonacular") ? SPOON_CREDIT : "") +
-        "<p class='source' style='margin-top:20px'>Recipe ideas from TheMealDB, the Wikibooks Cookbook, spoonacular, the USDA MyPlate Kitchen, the Cooklang Federation and TheCocktailDB.</p>";
+        "<p class='source' style='margin-top:20px'>Recipe ideas from TheMealDB, the Wikibooks Cookbook, spoonacular, the USDA MyPlate Kitchen, the Cooklang Federation, TheCocktailDB and a library of about 20,000 free, openly licensed recipes kept on GitHub.</p>";
 }
 
 async function viewMeal(id) {
@@ -531,7 +531,7 @@ function viewWiki(enc) {
 }
 function viewExt(id) {
     id = decodeURIComponent(id || "");
-    const credit = EXT_CREDITS[id.split("-")[0]] || "";
+    const credit = id.startsWith("lib-") ? (LIBRARY[+id.split("-")[1]] || {}).credit || "" : EXT_CREDITS[id.split("-")[0]] || "";
     return viewExternal("#/x/" + id, () => extRecipe(id), credit ? "<p class='source'>" + credit + "</p>" : "");
 }
 function viewSpoon(id) {
