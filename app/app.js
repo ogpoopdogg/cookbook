@@ -890,23 +890,23 @@ async function tellJoke() {
     const btn = document.querySelector(".avatar-btn"), img = document.getElementById("avatar");
     if (!btn || jokeBusy) return;
     play(img, "wave");
-    let text, hint;
+    let text;
     if (joke && jokeStep === 1) {
-        text = esc(joke[1]); hint = "😂 Tap me for another";
+        text = esc(joke[1]);
         jokeStep = 2;
     } else {
         jokeBusy = true;
         try { joke = await (await import("./jokes.js")).nextJoke(); }
         catch (e) { joke = ["What do you call a cook with no internet?", "Still the best cook ever! ❤️"]; }
         jokeBusy = false;
-        text = joke[0].split(" / ").map(esc).join("<br>"); hint = "Tap me for the answer 👆";
+        text = joke[0].split(" / ").map(esc).join("<br>");
         jokeStep = 1;
     }
     document.querySelectorAll(".bubble").forEach(b => b.remove());
     const b = document.createElement("div");
     b.className = "bubble joke" + (jokeStep === 2 ? " answer" : "");
     b.setAttribute("role", "status");
-    b.innerHTML = "<span class='bubble-text'>" + text + "</span><small>" + hint + "</small>";
+    b.innerHTML = "<span class='bubble-text'>" + text + "</span>";
     b.addEventListener("click", e => { e.stopPropagation(); tellJoke(); });
     btn.closest(".top").appendChild(b);
 }
