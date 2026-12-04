@@ -473,10 +473,20 @@ async function loadBrowse() {
         const sub = cat.subs.find(s => s.label === browse.sub);
         if (browse.q) results = await findIdeas(browse.q);
         else if (sub) results = trimIdeas(await findIdeas(sub.q), cat, sub);
-        else if (cat.meal) {
-            const d = await mealdb("filter.php?c=" + encodeURIComponent(cat.meal));
-            results = (d.meals || []).map(m => ({ id: "meal-" + m.idMeal, title: m.strMeal, image: m.strMealThumb ? m.strMealThumb + "/preview" : "", href: "#/meal/" + m.idMeal }));
-        } else results = await findIdeas(cat.all);
+        else {
+            // TheMealDB's own category list (when it has one) plus every source searched for the category
+            const [meals, more] = await Promise.all([
+                cat.meal ? mealdb("filter.php?c=" + encodeURIComponent(cat.meal)).then(d => (d.meals || []).map(m => ({ id: "meal-" + m.idMeal, title: m.strMeal, image: m.strMealThumb ? m.strMealThumb + "/preview" : "", source: "TheMealDB", href: "#/meal/" + m.idMeal }))).catch(() => null) : [],
+                cat.all ? findIdeas(cat.all) : []
+            ]);
+            if (meals === null && !more) results = null;
+            else {
+                const seen = new Set();
+                results = [];
+                const a = meals || [], b = more || [];
+                for (let i = 0; i < Math.max(a.length, b.length); i++) [a[i], b[i]].forEach(m => { if (m && !seen.has(m.id)) { seen.add(m.id); results.push(m); } });
+            }
+        }
         if (!results) throw new Error("offline");
     } catch (e) {
         results = null;

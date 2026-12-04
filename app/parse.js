@@ -512,3 +512,24 @@ export function recipeFromMarkdown(md, fallbackTitle) {
         image: "", source: "", servings: "", totalTime: ""
     };
 }
+
+// Does a recipe title have this search word? Matches at the start of a word, so "cookies" finds "cookie"
+// and "pie" finds "pies" but not "piece". Short words (gin, rib, fry) must be the whole word, give or take
+// an ending, so "gin" doesn't find "ginger" and "ribs" doesn't find "ribbon", but "fry" finds "fried".
+export function wordStem(w) {
+    w = String(w || "").toLowerCase();
+    if (w.length <= 3) return w;
+    return w.replace(/(ies|es|s)$/, "").replace(/y$/, "") || w;
+}
+export function titleHasWord(title, word) {
+    const w = String(word || "").toLowerCase(), t = String(title || "").toLowerCase();
+    if (!w) return true;
+    const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const stem = wordStem(w);
+    if (stem.length <= 3) {
+        const core = stem.length === 3 && stem.endsWith("y") ? stem.slice(0, 2) : stem;   // fry → fries, fried
+        return new RegExp("(^|[^a-z])" + esc(core) + "(y|ie|i)?(s|es|d|ed)?([^a-z]|$)").test(t);
+    }
+    if (stem.length >= 6) return t.includes(stem);               // long words: "burger" finds "Hamburger"
+    return new RegExp("(^|[^a-z])" + esc(stem)).test(t);
+}

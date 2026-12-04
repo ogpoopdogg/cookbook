@@ -190,3 +190,13 @@ test("Markdown recipes from the open collections", async () => {
     assert.deepEqual(family.steps, ["Cream butter and sugar. Add the egg.", "Bake at 180C for 15 minutes."]);
     assert.equal(family.notes, "Source: Rally cook book");
 });
+
+test("Title word matching for search and categories", async () => {
+    const { titleHasWord } = await import("../app/parse.js");
+    const cases = [["Ginger Cake", "gin", false], ["Gin Fizz", "gin", true], ["Stir-Fried Beef", "fry", true], ["French Fries", "fry", true],
+        ["Chocolate Chip Cookies", "cookies", true], ["Strawberries", "berries", false], ["Mixed Berry Pie", "berries", true],
+        ["Graham Crackers", "ham", false], ["Baked Ham", "ham", true], ["Piece Cake", "pie", false], ["Apple Pies", "pie", true],
+        ["Pineapple Pie", "apple", false], ["Ribbon cake", "ribs", false], ["Pork Ribs", "ribs", true], ["Fish taco", "tacos", true],
+        ["Eggplant", "eggs", false], ["Hamburgers", "burgers", true]];
+    cases.forEach(([t, w, want]) => assert.equal(titleHasWord(t, w), want, t + " / " + w));
+});

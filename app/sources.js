@@ -8,7 +8,7 @@
 //   TheCocktailDB (free test key "1", drinks; same makers as TheMealDB)
 //   The free recipe library: about 20,000 public-domain and openly licensed recipes kept as Markdown on
 //     GitHub (see LIBRARY below and tools/build-library.mjs). Their titles are in app/library-index.json.
-import { recipeFromMeal, recipeFromWikitext, recipeFromSpoon, recipeFromMyPlate, recipeFromCooklang, recipeFromDrink, recipeFromMarkdown } from "./parse.js";
+import { recipeFromMeal, recipeFromWikitext, recipeFromSpoon, recipeFromMyPlate, recipeFromCooklang, recipeFromDrink, recipeFromMarkdown, titleHasWord } from "./parse.js";
 import { normalize } from "./store.js";
 
 export const MEALDB = "https://www.themealdb.com/api/json/v1/1/";
@@ -69,7 +69,7 @@ export async function searchMealDb(q) {
 
 function score(title, words) {
     const t = title.toLowerCase();
-    return words.reduce((n, w) => n + (t.includes(singular(w)) ? 1 : 0), 0);
+    return words.reduce((n, w) => n + (titleHasWord(t, w) ? 1 : 0), 0);
 }
 
 export async function searchWikibooks(q) {
@@ -219,12 +219,29 @@ function loadLibrary() {
 // "lib-<source>-<path>", with "~" for "/" and the Open Recipe Archive's collection number first.
 function libId(it) { return "lib-" + it[1] + "-" + (it[1] === 2 ? it[3] + "-" : "") + it[2].replace(/\//g, "~"); }
 
+// A cuisine word finds that old cookbook's recipes, whose titles rarely say "Canadian" or "Creole".
+const CUISINE_BOOKS = {
+    canadian: "canadian-kitchen", canada: "canadian-kitchen", american: "ye-old-american", creole: "louisiana-creole",
+    cajun: "louisiana-creole", british: "victorian-britain", english: "victorian-britain", australian: "australian-table",
+    jewish: "jewish-kitchen", indian: "indian-kitchen", filipino: "filipino-kitchen", turkish: "ottoman-turkish",
+    chinese: "chinese-kitchen", japanese: "japanese-kitchen", caribbean: "west-indies", jamaican: "west-indies"
+};
+const STOP = new Set(["and", "with", "the", "of", "a", "in", "recipe", "recipes"]);
+
 export async function searchLibrary(q) {
     const d = await loadLibrary();
-    const words = q.toLowerCase().split(/[^a-z0-9']+/).filter(w => w.length >= 2).map(singular);
+    const words = q.toLowerCase().split(/[^a-z0-9']+/).filter(w => w.length >= 2 && !STOP.has(w));
     if (!words.length) return [];
     const phrase = q.toLowerCase().trim();
-    const hits = d.items.filter(it => words.every(w => it.low.includes(w)));
+    let hits = d.items.filter(it => words.every(w => titleHasWord(it.low, w)));
+    const book = words.length === 1 && CUISINE_BOOKS[words[0]];
+    if (book) {
+        // a spread of that cookbook's recipes (every nth one), not just the ones starting with "A"
+        const ci = d.ora.indexOf(book);
+        const inBook = d.items.filter(it => it[1] === 2 && it[3] === ci && !hits.includes(it));
+        const step = Math.max(1, Math.floor(inBook.length / 30));
+        hits = hits.concat(inBook.filter((it, i) => i % step === 0).slice(0, 30));
+    }
     // modern collections first, then titles that start with or contain the whole search
     const rank = it => (it[1] === 2 ? 4 : 0) + (it.low.startsWith(phrase) ? 0 : it.low.includes(phrase) ? 1 : 2) + it.low.length / 1000;
     return hits.sort((a, b) => rank(a) - rank(b)).slice(0, 40).map(it => ({
