@@ -913,6 +913,8 @@ function viewSignIn(msg) {
 
 async function boot() {
     if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+    // Ask Chrome to never clear this app's saved recipes to free up space.
+    try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch (e) { /* older browser */ }
     if (!C.cloud) return startWith(new LocalStore(C.storageKey));
     $app.innerHTML = "<main class='wrap center'><div class='spinner'></div></main>";
     try {
