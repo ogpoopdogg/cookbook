@@ -4,7 +4,7 @@
 import { recipeFromText, recipeFromMeal, findUrl, findDurations, voiceCommand } from "./parse.js";
 import { LocalStore, newId, normalize } from "./store.js";
 import { fetchRecipe } from "./fetcher.js";
-import { mealdb, searchAll, cached, wikiRecipe } from "./sources.js";
+import { mealdb, searchAll, cached, wikiRecipe, spoonRecipe, hasSpoonacular } from "./sources.js";
 import { confetti, play, greeting, QUIPS, CHEERS, unlockAudio, beep, chime } from "./fun.js";
 
 const C = Object.assign({ name: "Cookbook", person: "", fun: false, cloud: false, storageKey: "cookbook.v1", avatar: "" }, window.COOKBOOK || {});
@@ -112,6 +112,7 @@ function route() {
         case "browse": return viewBrowse();
         case "meal": return viewMeal(id);
         case "wiki": return viewWiki(id);
+        case "spoon": return viewSpoon(id);
         case "settings": return viewSettings();
         default: return viewHome();
     }
@@ -199,7 +200,7 @@ function renderSearch(now) {
         if (!el) return;
         if (ideas === null) { el.innerHTML = "<p class='meta'>Couldn't load ideas. Check your internet.</p>"; return; }
         el.innerHTML = ideas.length
-            ? "<p class='meta sg-count'>" + ideas.length + " recipes found</p><div class='sg-list'>" + ideas.slice(0, 60).map(m => sgRow(m.title, m.image, m.href, "", m.source)).join("") + "</div>"
+            ? "<p class='meta sg-count'>" + ideas.length + " recipes found</p><div class='sg-list'>" + ideas.slice(0, 60).map(m => sgRow(m.title, m.image, m.href, "", m.source)).join("") + "</div>" + (hasSpoonacular() ? SPOON_CREDIT : "")
             : "<p class='meta'>No ideas for that one. Try the “Search all websites” button above.</p>";
     }, now ? 0 : 350);
 }
@@ -510,25 +511,34 @@ async function viewMeal(id) {
         recipeBody(r, false) + "</main>";
 }
 
-async function viewWiki(enc) {
-    const name = decodeURIComponent(enc || "");
+const SPOON_CREDIT = "<p class='source'>Some recipe ideas <a href='https://spoonacular.com/food-api' target='_blank' rel='noopener'>powered by spoonacular</a>.</p>";
+
+function viewWiki(enc) {
+    return viewExternal("#/wiki/" + enc, () => wikiRecipe(decodeURIComponent(enc || "")), "<p class='source'>Recipe from the Wikibooks Cookbook (CC BY-SA).</p>");
+}
+function viewSpoon(id) {
+    return viewExternal("#/spoon/" + id, () => spoonRecipe(id), SPOON_CREDIT);
+}
+
+// A recipe from another library: show it with a Save button.
+async function viewExternal(hash, load, credit) {
     $app.innerHTML = "<main class='wrap'>" + backLink("Back", "#/") + "<div class='spinner'></div></main>";
     let r;
-    try { r = await wikiRecipe(name); }
+    try { r = await load(); }
     catch (e) {
         $app.innerHTML = "<main class='wrap'>" + backLink("Back", "#/") + "<div class='warn-box'>Couldn't load that recipe. Check your internet and try again.</div></main>";
         return;
     }
-    if (location.hash !== "#/wiki/" + enc) return;
+    if (location.hash !== hash) return;
     temp[r.id] = r;
     previewHref = location.hash;
     const usable = r.ingredients.length || r.steps.length;
     const saved = store.all().find(x => x.source && x.source === r.source);
     $app.innerHTML = "<main class='wrap'>" + backLink("Back", "#/") +
-        (!usable ? "<div class='warn-box'>This page doesn't have a recipe we can read. <a href='" + esc(r.source) + "' target='_blank' rel='noopener'>Open it on Wikibooks</a></div>"
+        (!usable ? "<div class='warn-box'>This page doesn't have a recipe we can read." + (safeUrl(r.source) ? " <a href='" + esc(r.source) + "' target='_blank' rel='noopener'>Open the website</a>" : "") + "</div>"
             : saved ? "<div class='note-box'>This one is already in your cookbook. <a href='#/recipe/" + esc(saved.id) + "'>Open it</a></div>"
             : "<button class='btn solid wide' data-act='saveMeal' data-id='" + esc(r.id) + "' style='min-height:60px;font-size:1.2rem;margin-bottom:14px'>" + (FUN ? "❤️ " : "") + "Save to my cookbook</button>") +
-        recipeBody(r, false) + "<p class='source'>Recipe from the Wikibooks Cookbook (CC BY-SA).</p></main>";
+        recipeBody(r, false) + credit + "</main>";
 }
 
 // ---------- settings ----------

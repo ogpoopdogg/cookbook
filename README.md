@@ -49,12 +49,18 @@ A web page can only read another website when that website allows it (CORS), and
 - **Sturdier later:** a small Cloud Function in the `eandccourier-36fcc` Firebase project that fetches the page.
   That project already runs Cloud Functions (the `auditSignInReport` function), so it would only need a new function.
 
-## Recipe ideas (TheMealDB)
+## Recipe ideas (free recipe libraries)
 
-Uses TheMealDB's free test key `1` (`https://www.themealdb.com/api/json/v1/1/`). TheMealDB's documentation
-says the free tier "is ideal for development and educational use" and stays free "for testing and personal
-projects", and that an app shipped publicly should use a supporter (production) key, a one-time £10 upgrade.
-To switch keys, change `MEALDB` in `app/app.js`. See https://themealdb.com/documentation.
+The search box and Recipe ideas search these together (`app/sources.js`), taking turns so each shows near the top:
+
+- **TheMealDB**, free test key `1` (`https://www.themealdb.com/api/json/v1/1/`). It's searched by name, each word,
+  category, cuisine and main ingredient. TheMealDB's documentation says the free tier "is ideal for development
+  and educational use" and stays free "for testing and personal projects". See https://themealdb.com/documentation.
+- **Wikibooks Cookbook**: no key. It uses the MediaWiki API with `origin=*`, which allows anonymous requests from any
+  site (https://www.mediawiki.org/wiki/API:Cross-site_requests). Recipes are CC BY-SA, and the recipe page credits Wikibooks.
+- **spoonacular** (optional): turned on when a free key is put in `app/keys.js`. The free plan gives 50 points a
+  day, shared by everyone using the app, and requires a backlink, which the app shows ("powered by spoonacular").
+  When the day's points run out it's skipped until later. See https://spoonacular.com/food-api/pricing.
 
 ## Database rule (required once, both versions)
 
