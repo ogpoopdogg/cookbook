@@ -898,7 +898,6 @@ window.addEventListener("appinstalled", () => {
     installEvent = null;
     try { localStorage.setItem(INSTALLED_KEY, "1"); } catch (e) { /* ignore */ }
     renderInstall();
-    toast(FUN ? "Installed! Find Mel's Recipes on your home screen 🎉" : "Installed. Open it from your home screen.");
 });
 window.addEventListener("hashchange", route);
 
