@@ -132,9 +132,9 @@ function viewHome() {
         "<div id='suggest'></div>" +
         "<div id='homeMain'>" +
         "<div class='big-actions'>" +
-        "<button class='big primary' data-act='paste'><span class='ic'>" + I.link + "</span><span>Paste a recipe<small>Copy a recipe's link, then tap here</small></span></button>" +
+        "<button class='big primary' data-go='#/browse'><span class='ic'>" + I.find + "</span><span>Recipes<small>Browse by category</small></span></button>" +
         "<button class='big' data-go='#/add'><span class='ic'>" + I.write + "</span><span>Write my own<small>Type in a family recipe</small></span></button>" +
-        "<button class='big' data-go='#/browse'><span class='ic'>" + I.find + "</span><span>Recipe ideas<small>Browse by category</small></span></button>" +
+        "<button class='big' data-act='paste'><span class='ic'>" + I.link + "</span><span>Paste a recipe<small>Copy a recipe's link, then tap here</small></span></button>" +
         "</div>" +
         "<div class='list-head'><h2>" + (FUN ? "My recipes 📖" : "My recipes") + "</h2></div>" +
         (all.length ? "<div class='chips'><button class='chip" + (filter === "all" ? " on" : "") + "' data-filter='all'>All (" + all.length + ")</button>" +
