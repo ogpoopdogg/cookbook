@@ -33,8 +33,7 @@ loading `app/app.js`. `fun: true` turns on Mel's avatar, confetti, emoji and the
   - **Voice:** tap the microphone and say "next", "back", "repeat", "ingredients", "set timer 10 minutes" or
     "stop timer". Speech recognition is Chrome's (on Android it uses Google's speech service). Phones stop listening
     every so often, so the app restarts it, and some Android phones make a short beep when it does.
-- **Favorites** (♥), **text size** (Normal / Big / Bigger), **share** a recipe as text, and **backup**
-  to a file and load it back (Settings).
+- **Favorites** (♥), **text size** (Normal / Big / Bigger) and **share** a recipe as text.
 
 ## Getting recipes from other websites (the tradeoff)
 

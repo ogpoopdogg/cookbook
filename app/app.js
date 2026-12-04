@@ -135,7 +135,7 @@ function viewHome() {
         (all.length ? "<div class='chips'><button class='chip" + (filter === "all" ? " on" : "") + "' data-filter='all'>All (" + all.length + ")</button>" +
             "<button class='chip" + (filter === "fav" ? " on" : "") + "' data-filter='fav'>♥ Favorites</button></div>" : "") +
         "<div id='list'></div>" +
-        "<div class='foot'><button class='link-btn' data-go='#/settings'>Text size, backup" + (C.cloud ? " and sign out" : "") + "</button></div>" +
+        "<div class='foot'><button class='link-btn' data-go='#/settings'>" + (C.cloud ? "Text size and sign out" : "Text size") + "</button></div>" +
         "</div></main>";
     renderList();
     renderInstall();
@@ -507,32 +507,8 @@ function viewSettings() {
         "<section class='section'><h2>Text size</h2><div class='row'>" +
         sizes.map(([v, l]) => "<button class='btn" + (Math.abs((prefs.scale || 1) - v) < .01 ? " solid" : "") + "' data-scale='" + v + "'>" + l + "</button>").join("") +
         "</div></section>" +
-        "<section class='section'><h2>Backup</h2><p class='meta'>" +
-        (C.cloud ? "Your recipes are saved to your E&C sign-in. You can also keep a file copy." : "Your recipes are saved on this phone only. Save a backup file now and then, so nothing is lost if the phone is lost or reset.") +
-        "</p><div class='row'><button class='btn' data-act='export'>Save backup file</button><button class='btn' data-act='import'>Load backup file</button></div>" +
-        "<input type='file' id='importFile' accept='application/json,.json' hidden></section>" +
         (C.cloud && user ? "<section class='section'><h2>Signed in</h2><p class='meta'>" + esc(user.email || "") + "</p><button class='btn' data-act='signout'>Sign out</button></section>" : "") +
         "<p class='source'>" + esc(C.name) + " · " + store.all().length + " recipes</p></main>";
-    document.getElementById("importFile").addEventListener("change", async e => {
-        const f = e.target.files && e.target.files[0];
-        if (!f) return;
-        try {
-            const data = JSON.parse(await f.text());
-            const list = Array.isArray(data) ? data : Object.values(data.recipes || {});
-            const n = await store.importAll(list);
-            toast(n + " recipe" + (n === 1 ? "" : "s") + " loaded");
-        } catch (err) { toast("That file isn't a cookbook backup"); }
-        e.target.value = "";
-    });
-}
-
-function exportBackup() {
-    const data = JSON.stringify({ app: C.name, savedAt: new Date().toISOString(), recipes: store.all() }, null, 2);
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([data], { type: "application/json" }));
-    a.download = C.name.replace(/[^a-z0-9]+/gi, "-").toLowerCase() + "-backup-" + new Date().toISOString().slice(0, 10) + ".json";
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 
 function shareRecipe(r) {
@@ -878,8 +854,6 @@ async function act(name, el) {
                 if (m) { temp["meal-" + m.idMeal] = normalize(Object.assign(recipeFromMeal(m), { id: "meal-" + m.idMeal })); go("#/meal/" + m.idMeal); }
             } catch (e) { toast("Couldn't load a recipe. Check your internet."); }
             return;
-        case "export": return exportBackup();
-        case "import": return document.getElementById("importFile").click();
         case "signout":
             if (await ask("Sign out of " + C.name + "?", "Sign out")) { await cloud.signOutNow(); }
             return;

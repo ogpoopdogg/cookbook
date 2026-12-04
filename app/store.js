@@ -60,21 +60,11 @@ export class LocalStore {
         this.persist();
         this.emit();
     }
-    // Replace everything (loading a backup merges instead, see importAll).
+    // Replace everything with what the server has (cloud.js).
     replaceAll(map) {
         this.recipes = {};
         Object.values(map || {}).forEach(r => { const n = normalize(r); if (n) this.recipes[n.id] = n; });
         this.persist();
         this.emit();
-    }
-    async importAll(list) {
-        let added = 0;
-        for (const r of list) {
-            const n = normalize(r);
-            if (!n) continue;
-            const had = this.recipes[n.id];
-            if (!had || had.updatedAt < n.updatedAt) { await this.save(Object.assign(n, { updatedAt: n.updatedAt })); added++; }
-        }
-        return added;
     }
 }
